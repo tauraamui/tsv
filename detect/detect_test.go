@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tauraamui/dragondaemon/tsv"
+	"git.catkin.dev/tauraamui/tsv"
 )
 
 func TestDecodeYOLOX(t *testing.T) {

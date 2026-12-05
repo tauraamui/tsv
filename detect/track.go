@@ -5,7 +5,7 @@ import (
 	"sort"
 	"time"
 
-	"github.com/tauraamui/dragondaemon/tsv"
+	"git.catkin.dev/tauraamui/tsv"
 )
 
 // Params control the tracker and the event rules.

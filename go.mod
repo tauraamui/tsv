@@ -1,4 +1,4 @@
-module github.com/tauraamui/dragondaemon/tsv
+module git.catkin.dev/tauraamui/tsv
 
 go 1.24
 

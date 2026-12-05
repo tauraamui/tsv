@@ -12,9 +12,9 @@ import (
 	"os/signal"
 	"syscall"
 
-	"github.com/tauraamui/dragondaemon/tsv"
-	"github.com/tauraamui/dragondaemon/tsv/reolink"
-	"github.com/tauraamui/dragondaemon/tsv/rtsp"
+	"git.catkin.dev/tauraamui/tsv"
+	"git.catkin.dev/tauraamui/tsv/reolink"
+	"git.catkin.dev/tauraamui/tsv/rtsp"
 )
 
 // cmdLive opens a window on the camera's live picture, for aiming it or

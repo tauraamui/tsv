@@ -29,7 +29,7 @@ import (
 	"text/tabwriter"
 	"time"
 
-	"github.com/tauraamui/dragondaemon/tsv"
+	"git.catkin.dev/tauraamui/tsv"
 )
 
 func usage() {

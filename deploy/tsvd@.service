@@ -7,7 +7,7 @@
 #   logs:     journalctl --user -u tsvd@cam1 -f
 [Unit]
 Description=TSV recorder for camera %i
-Documentation=https://github.com/tauraamui/dragondaemon/tree/feature/tsv-v2/tsv
+Documentation=https://git.catkin.dev/tauraamui/tsv
 After=network-online.target
 StartLimitIntervalSec=0
 

@@ -5,7 +5,7 @@ import (
 
 	ort "github.com/yalue/onnxruntime_go"
 
-	"github.com/tauraamui/dragondaemon/tsv/detect"
+	"git.catkin.dev/tauraamui/tsv/detect"
 )
 
 // model runs the YOLOX ONNX export on CPU through ONNX Runtime.

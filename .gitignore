@@ -1,0 +1,5 @@
+bin/
+*.mp4
+*.mkv
+*.h264
+.tsvctl-export-*/

@@ -10,7 +10,7 @@
 #   undo:     tsvctl rm -cam cam1 -kind person,vehicle,animal -clips all   (preview; add -yes)
 [Unit]
 Description=TSV object detector for camera %i
-Documentation=https://github.com/tauraamui/dragondaemon/tree/feature/tsv-v2/tsv
+Documentation=https://git.catkin.dev/tauraamui/tsv
 After=tsvd@%i.service
 StartLimitIntervalSec=0
 

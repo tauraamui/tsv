@@ -231,7 +231,7 @@ func (c *Client) do(method, uri string, hdr map[string]string) (*response, error
 func (c *Client) writeRequest(method, uri string, hdr map[string]string) error {
 	c.cseq++
 	var b strings.Builder
-	fmt.Fprintf(&b, "%s %s RTSP/1.0\r\nCSeq: %d\r\nUser-Agent: dragondaemon-tsv\r\n", method, uri, c.cseq)
+	fmt.Fprintf(&b, "%s %s RTSP/1.0\r\nCSeq: %d\r\nUser-Agent: tsv\r\n", method, uri, c.cseq)
 	if c.session != "" {
 		fmt.Fprintf(&b, "Session: %s\r\n", c.session)
 	}

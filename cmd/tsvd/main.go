@@ -16,9 +16,9 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/tauraamui/dragondaemon/tsv"
-	"github.com/tauraamui/dragondaemon/tsv/reolink"
-	"github.com/tauraamui/dragondaemon/tsv/rtsp"
+	"git.catkin.dev/tauraamui/tsv"
+	"git.catkin.dev/tauraamui/tsv/reolink"
+	"git.catkin.dev/tauraamui/tsv/rtsp"
 )
 
 func main() {

@@ -11,7 +11,7 @@ import (
 	"math"
 	"sort"
 
-	"github.com/tauraamui/dragondaemon/tsv"
+	"git.catkin.dev/tauraamui/tsv"
 )
 
 // Box is one detection in normalised image coordinates (0..1).

@@ -27,8 +27,8 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/tauraamui/dragondaemon/tsv"
-	"github.com/tauraamui/dragondaemon/tsv/detect"
+	"git.catkin.dev/tauraamui/tsv"
+	"git.catkin.dev/tauraamui/tsv/detect"
 )
 
 // version is stored in each analysed motion event. Bump it when the model

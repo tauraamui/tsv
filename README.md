@@ -6,7 +6,14 @@ An event record holds the byte offset of its footage, so a search returns
 
 ![TSV v2 file structure](docs/tsv-v2.png)
 
-Supersedes the raw-pixel layout in [`../time-series-video.md`](../time-series-video.md):
+![Querying and exporting a day of footage](docs/tsv-demo.gif)
+
+*Querying and exporting real footage from one camera's store (recorded with
+[VHS](https://github.com/charmbracelet/vhs) from [`docs/demo.tape`](docs/demo.tape)).
+Queries read only each hour's 64 KiB search region; exports copy the stored
+H.264 without re-encoding.*
+
+Supersedes the original raw-pixel design in [`docs/tsv-v1.md`](docs/tsv-v1.md):
 frames are stored as the camera's own H.264 access units (≈550× smaller than
 raw pixels), and events reference timestamps and byte offsets instead of frame numbers.
 
@@ -60,6 +67,7 @@ the release matching Arch's `onnxruntime-cpu` 1.29) and ffmpeg at run time.
 ## Usage
 
 ```sh
+go install git.catkin.dev/tauraamui/tsv/cmd/...@latest   # or, in a checkout:
 go build -o bin/ ./cmd/...
 
 # record (credentials from ~/.config/cctv/cam1.env: CAM1_HOST/USER/PASS)
