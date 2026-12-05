@@ -85,7 +85,9 @@ See `format.go` for exact offsets.
 | `tsv/rtsp` | dependency-free RTSP client: Digest/Basic auth, TCP-interleaved RTP, H.264 FU-A/STAP-A depacketiser |
 | `tsv/reolink` | polls the camera's own motion/AI detectors (`GetMdState`, `GetAiState`) for events |
 | `cmd/tsvd` | recorder daemon: RTSP → TSV, detector events, retention |
-| `cmd/tsvctl` | `query`, `at`, `export`, `live`, `inspect`, `annotate`, `rm` |
+| `cmd/tsvctl` | `query`, `at`, `export`, `live`, `serve`, `inspect`, `annotate`, `rm` |
+| `tsv/fmp4` | fragmented-MP4 muxer: H.264 access units to browser-playable video, timed from the recorded timestamps, no re-encode |
+| `tsv/web` | HTTP API and page behind `tsvctl serve`: cameras, keyframe lookup, fMP4 video from any instant |
 | `tsv/detect` | YOLOX output decoding, NMS, a frame-to-frame tracker and the rules that turn tracks into events (pure Go) |
 | `cmd/tsvdetect` | offline detector: decodes stored motion events (ffmpeg, VAAPI), runs YOLOX-s via ONNX Runtime, annotates people, vehicles and animals |
 
@@ -114,6 +116,8 @@ bin/tsvctl export -from 18:00 -to 21:00 -kind vehicle -merge 10s -o cars.mp4
 bin/tsvctl export -kind motion -today -clips 2,5-7 -o some.mp4   # pick by number from tsvctl query
 bin/tsvctl live                                    # live picture in a window (mpv), e.g. while cleaning the lens
 bin/tsvctl live -stream sub -player ffplay         # lighter stream / other player
+# web front end on http://127.0.0.1:8484 (no login: reach it via tailscale serve or ssh -L)
+bin/tsvctl serve                                   # -addr 127.0.0.1:8484
 bin/tsvctl inspect $TSV_ROOT/cam1/2026-12-05/15.tsv
 
 # add events to footage already on disk

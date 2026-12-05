@@ -1,0 +1,35 @@
+package main
+
+import (
+	"flag"
+	"fmt"
+	"net"
+	"net/http"
+	"os"
+	"time"
+
+	"git.catkin.dev/tauraamui/tsv"
+	"git.catkin.dev/tauraamui/tsv/web"
+)
+
+// cmdServe runs the web front end. It has no login: keep it on localhost
+// and reach it through tailscale serve or an SSH tunnel.
+func cmdServe(args []string) error {
+	fs := flag.NewFlagSet("serve", flag.ExitOnError)
+	root := fs.String("root", defaultRoot(), "store directory ($TSV_ROOT)")
+	addr := fs.String("addr", "127.0.0.1:8484", "listen address")
+	fs.Parse(args)
+	if fs.NArg() > 0 {
+		return fmt.Errorf("unexpected argument %q", fs.Arg(0))
+	}
+	ln, err := net.Listen("tcp", *addr)
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(os.Stderr, "serving %s on http://%s\n", *root, ln.Addr())
+	srv := &http.Server{
+		Handler:           web.Handler(tsv.Store{Root: *root}),
+		ReadHeaderTimeout: 10 * time.Second,
+	}
+	return srv.Serve(ln)
+}

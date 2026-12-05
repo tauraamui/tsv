@@ -40,6 +40,7 @@ commands:
   at       find the keyframe and byte offset for an instant
   export   write footage to .mp4 (needs ffmpeg) or .h264: a time range, or
            with -kind only the matching events, one chapter each
+  serve    web front end: browse and play footage in a browser (localhost)
   live     watch the camera's live picture in a window (mpv), e.g. while cleaning the lens
   annotate add events to footage already recorded (by hand or from a detector)
   rm       hide events from queries (reversible with -restore)
@@ -63,6 +64,8 @@ func main() {
 		err = cmdLive(os.Args[2:])
 	case "export":
 		err = cmdExport(os.Args[2:])
+	case "serve":
+		err = cmdServe(os.Args[2:])
 	case "annotate":
 		err = cmdAnnotate(os.Args[2:])
 	case "rm":

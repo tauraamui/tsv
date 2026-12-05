@@ -1,0 +1,95 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TSV</title>
+<style>
+  :root { color-scheme: dark; --bg: #111; --fg: #ddd; --dim: #888; --accent: #6cf; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--fg); font: 15px/1.4 system-ui, sans-serif; }
+  header { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; padding: .6rem; }
+  header h1 { font-size: 1rem; margin: 0 .5rem 0 0; }
+  select, input, button { font: inherit; color: inherit; background: #222; border: 1px solid #333; border-radius: 6px; padding: .35rem .6rem; }
+  button { cursor: pointer; }
+  button:hover { border-color: var(--accent); }
+  .player { position: relative; background: #000; }
+  video { display: block; width: 100%; max-height: calc(100vh - 7rem); background: #000; }
+  .clock { position: absolute; top: .5rem; left: .5rem; padding: .15rem .45rem; border-radius: 4px;
+           background: rgba(0,0,0,.6); font-variant-numeric: tabular-nums; }
+  .nav { display: flex; flex-wrap: wrap; gap: .4rem; padding: .6rem; justify-content: center; }
+  .status { color: var(--dim); padding: 0 .6rem; min-height: 1.4em; }
+</style>
+</head>
+<body>
+<header>
+  <h1>TSV</h1>
+  <select id="cam" aria-label="Camera"></select>
+  <input id="when" type="datetime-local" step="1" aria-label="Time">
+  <button id="go">Play</button>
+</header>
+<div class="player">
+  <video id="v" controls muted playsinline></video>
+  <div class="clock" id="clock"></div>
+</div>
+<div class="nav">
+  <button data-jump="-600">−10 min</button>
+  <button data-jump="-60">−1 min</button>
+  <button data-jump="-10">−10 s</button>
+  <button data-jump="10">+10 s</button>
+  <button data-jump="60">+1 min</button>
+  <button data-jump="600">+10 min</button>
+</div>
+<div class="status" id="status"></div>
+<script>
+const $ = id => document.getElementById(id);
+const v = $("v"), status = $("status");
+let start = 0; // Unix ms of the keyframe the current stream starts at
+
+function localInput(ms) {
+  const d = new Date(ms);
+  return new Date(ms - d.getTimezoneOffset() * 60000).toISOString().slice(0, 19);
+}
+
+// The wall-clock time on screen: stream start plus playback position.
+function now() { return start + v.currentTime * 1000; }
+
+async function play(ms) {
+  const cam = $("cam").value;
+  status.textContent = "";
+  const r = await fetch(`api/at?cam=${encodeURIComponent(cam)}&t=${Math.round(ms)}`);
+  if (!r.ok) { status.textContent = (await r.text()).trim(); return; }
+  start = (await r.json()).keyframe;
+  $("when").value = localInput(ms);
+  v.src = `video?cam=${encodeURIComponent(cam)}&from=${start}`;
+  // Begin at the asked-for instant, not the keyframe before it.
+  v.addEventListener("loadedmetadata", () => { v.currentTime = Math.max(0, (ms - start) / 1000); v.play(); }, { once: true });
+  history.replaceState(null, "", `#${cam}/${Math.round(ms)}`);
+}
+
+v.addEventListener("timeupdate", () => {
+  if (start) $("clock").textContent = new Date(now()).toLocaleString();
+});
+v.addEventListener("error", () => { status.textContent = "playback failed"; });
+
+// Seeking within what has loaded is instant; anything else is a new stream.
+document.querySelectorAll("[data-jump]").forEach(b => b.addEventListener("click", () => {
+  const to = now() + Number(b.dataset.jump) * 1000;
+  const t = (to - start) / 1000;
+  const loaded = v.buffered.length && t >= 0 && t <= v.buffered.end(v.buffered.length - 1);
+  if (start && loaded) v.currentTime = t; else play(to);
+}));
+
+$("go").addEventListener("click", () => play(new Date($("when").value).getTime()));
+
+(async () => {
+  const cams = await (await fetch("api/cameras")).json();
+  for (const c of cams) $("cam").add(new Option(c, c));
+  const [cam, t] = location.hash.slice(1).split("/");
+  if (cam && cams.includes(cam)) $("cam").value = cam;
+  $("when").value = localInput(t ? Number(t) : Date.now() - 10 * 60000);
+  if (t) play(Number(t));
+})();
+</script>
+</body>
+</html>

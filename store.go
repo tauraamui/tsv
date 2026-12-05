@@ -236,6 +236,38 @@ func (s Store) ExportRange(camera string, from, to int64, w io.Writer, onFrame f
 	return s.ExportClip(Clip{Camera: camera, Start: from, End: to, Segments: segs}, w, onFrame)
 }
 
+// Frames calls fn for every video frame of camera from the keyframe at or
+// before from up to to, across hour files, stopping at the first error fn
+// returns. It reports the keyframe it started at (0 if there is no footage).
+func (s Store) Frames(camera string, from, to int64, fn func(Record) error) (int64, error) {
+	var start int64
+	for _, path := range s.HourFiles(camera, from, to) {
+		f, err := Open(path)
+		if err != nil {
+			return start, err
+		}
+		k, err := f.SeekTime(from)
+		if err != nil {
+			f.Close()
+			continue
+		}
+		if start == 0 {
+			start = k.TS
+		}
+		err = f.Records(k.Offset, to, func(r Record) error {
+			if r.Flags&FlagAudio != 0 {
+				return nil
+			}
+			return fn(r)
+		})
+		f.Close()
+		if err != nil {
+			return start, err
+		}
+	}
+	return start, nil
+}
+
 func exportSegment(seg Segment, w io.Writer, wrote *bool, onFrame func(Record)) error {
 	f, err := Open(seg.File)
 	if err != nil {
