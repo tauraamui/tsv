@@ -13,6 +13,35 @@ An event record holds the byte offset of its footage, so a search returns
 Queries read only each hour's 64 KiB search region; exports copy the stored
 H.264 without re-encoding.*
 
+### One export, many events
+
+The clip below is **one file written by one command**. Every jump in it, from
+one event to the next and across hours of footage, is a cut made by
+`tsvctl export` itself, not an edit:
+
+```
+$ tsvctl export -today -kind vehicle -clips 2,4,6,14,25,28 -o vehicles.mp4
+CHAPTER  AT       FOOTAGE              LENGTH  EVENTS
+1        0:00:00  16:00:16 → 16:00:36  20s     vehicle 16:00:20 (16s)
+2        0:00:20  16:13:15 → 16:13:21  7s      vehicle 16:13:18 (3s)
+3        0:00:27  16:15:41 → 16:16:01  20s     vehicle 16:15:45 (16s)
+4        0:00:47  17:35:05 → 17:35:13  7s      vehicle 17:35:09 (4s)
+5        0:00:54  19:45:06 → 19:45:15  9s      vehicle 19:45:11 (4s)
+6        0:01:03  21:14:40 → 21:15:01  21s     vehicle 21:14:44 (17s)
+wrote vehicles.mp4: 6 chapter(s), 1858 frames, 0:01:24 of footage
+```
+
+[![The vehicles.mp4 export: six vehicle events from one afternoon and evening, played back to back](docs/export-demo.avif)](docs/export-demo.mp4)
+
+*How to read it: it opens on the command and its output, then plays the six
+events back to back. The bar under the picture is the day from 16:00 to 21:20,
+with the six events marked in green; the yellow playhead jumps over the hours the
+export left out, and a banner names each gap ("export skipped 1h 19m 4s"). The
+export itself is the camera's original 2560×1920 H.264, copied without
+re-encoding; this web copy is scaled to 640×480, has the caption bar and opening
+card added, and has number plates blurred. The cuts, their order and their timing
+are exactly as exported. [MP4 with chapter markers](docs/export-demo.mp4).*
+
 Supersedes the original raw-pixel design in [`docs/tsv-v1.md`](docs/tsv-v1.md):
 frames are stored as the camera's own H.264 access units (≈550× smaller than
 raw pixels), and events reference timestamps and byte offsets instead of frame numbers.

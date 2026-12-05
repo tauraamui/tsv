@@ -3,3 +3,4 @@ bin/
 *.mkv
 *.h264
 .tsvctl-export-*/
+!docs/*.mp4
