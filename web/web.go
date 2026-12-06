@@ -12,6 +12,8 @@
 //	GET /live?cam=                    fMP4 as it is recorded, from the newest keyframe; never ends
 //	                                  (X-TSV-Start: first frame's ms, X-TSV-Codec: for MediaSource);
 //	                                  503 if the camera is not recording
+//	GET /download?cam=&from=&to=      a regular MP4 file (index first, Content-Length), at most MaxDownload
+//	GET /thumb?cam=&t=                JPEG of the keyframe at or before t (needs ffmpeg; cached)
 //
 // It has no login of its own: listen on localhost and reach it through
 // something that does (tailscale serve, an SSH tunnel).
@@ -38,22 +40,32 @@ var static embed.FS
 // MaxRange caps one /video request; a player asks again to go further.
 const MaxRange = 2 * time.Hour
 
+// Options configure a Handler.
+type Options struct {
+	// ThumbDir caches thumbnails; empty means render every request.
+	ThumbDir string
+}
+
 // Handler serves the API, the video and the page.
-func Handler(store tsv.Store) http.Handler {
-	s := &server{store: store}
+func Handler(store tsv.Store, opts Options) http.Handler {
+	s := &server{store: store, thumbDir: opts.ThumbDir, thumbSem: make(chan struct{}, 2)}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/cameras", s.cameras)
 	mux.HandleFunc("GET /api/at", s.at)
 	mux.HandleFunc("GET /api/day", s.day)
 	mux.HandleFunc("GET /video", s.video)
 	mux.HandleFunc("GET /live", s.live)
+	mux.HandleFunc("GET /download", s.download)
+	mux.HandleFunc("GET /thumb", s.thumb)
 	sub, _ := fs.Sub(static, "static")
 	mux.Handle("GET /", http.FileServerFS(sub))
 	return mux
 }
 
 type server struct {
-	store tsv.Store
+	store    tsv.Store
+	thumbDir string
+	thumbSem chan struct{} // ffmpeg processes at once
 }
 
 func writeJSON(w http.ResponseWriter, v any) {

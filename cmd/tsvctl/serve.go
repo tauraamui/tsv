@@ -6,6 +6,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"path/filepath"
 	"time"
 
 	"git.catkin.dev/tauraamui/tsv"
@@ -18,6 +19,7 @@ func cmdServe(args []string) error {
 	fs := flag.NewFlagSet("serve", flag.ExitOnError)
 	root := fs.String("root", defaultRoot(), "store directory ($TSV_ROOT)")
 	addr := fs.String("addr", "127.0.0.1:8484", "listen address")
+	thumbs := fs.String("thumbs", defaultThumbDir(), "thumbnail cache directory (empty: no cache)")
 	fs.Parse(args)
 	if fs.NArg() > 0 {
 		return fmt.Errorf("unexpected argument %q", fs.Arg(0))
@@ -27,9 +29,25 @@ func cmdServe(args []string) error {
 		return err
 	}
 	fmt.Fprintf(os.Stderr, "serving %s on http://%s\n", *root, ln.Addr())
+	if *thumbs != "" {
+		go func() {
+			for {
+				web.PruneThumbs(*thumbs, 8*24*time.Hour)
+				time.Sleep(24 * time.Hour)
+			}
+		}()
+	}
 	srv := &http.Server{
-		Handler:           web.Handler(tsv.Store{Root: *root}),
+		Handler:           web.Handler(tsv.Store{Root: *root}, web.Options{ThumbDir: *thumbs}),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 	return srv.Serve(ln)
+}
+
+func defaultThumbDir() string {
+	d, err := os.UserCacheDir()
+	if err != nil {
+		return ""
+	}
+	return filepath.Join(d, "tsv", "thumbs")
 }

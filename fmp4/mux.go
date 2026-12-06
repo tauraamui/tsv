@@ -84,31 +84,18 @@ func (m *Muxer) noteParamSet(n []byte) {
 // Frames before the first keyframe are dropped. Output is written as
 // fragments complete; call Flush to send the last one.
 func (m *Muxer) WriteFrame(ts int64, key bool, annexB []byte) error {
-	nals := SplitAnnexB(annexB)
-	var body []byte
-	for _, n := range nals {
-		if len(n) == 0 {
-			continue
-		}
-		switch n[0] & 0x1f {
-		case nalSPS, nalPPS:
-			// Parameter sets go in the avcC box, not the samples.
-			if m.started && n[0]&0x1f == nalSPS && !bytes.Equal(n, m.sps) {
-				if err := m.Flush(); err != nil {
-					return err
-				}
-				return ErrNewSPS
+	body, idr, params := toAVCC(annexB)
+	for _, n := range params {
+		// Parameter sets go in the avcC box, not the samples.
+		if m.started && n[0]&0x1f == nalSPS && !bytes.Equal(n, m.sps) {
+			if err := m.Flush(); err != nil {
+				return err
 			}
-			m.noteParamSet(n)
-			continue
-		case nalAUD:
-			continue
-		case nalIDR:
-			key = true
+			return ErrNewSPS
 		}
-		body = binary.BigEndian.AppendUint32(body, uint32(len(n)))
-		body = append(body, n...)
+		m.noteParamSet(n)
 	}
+	key = key || idr
 	if len(body) == 0 {
 		return nil
 	}
@@ -139,6 +126,29 @@ func (m *Muxer) WriteFrame(ts int64, key bool, annexB []byte) error {
 	}
 	m.last = s
 	return nil
+}
+
+// toAVCC converts an Annex-B access unit to 4-byte length-prefixed NAL
+// units, as MP4 samples hold them. Parameter sets are returned apart (they
+// belong in the avcC box) and access unit delimiters are dropped.
+func toAVCC(annexB []byte) (body []byte, idr bool, params [][]byte) {
+	for _, n := range SplitAnnexB(annexB) {
+		if len(n) == 0 {
+			continue
+		}
+		switch n[0] & 0x1f {
+		case nalSPS, nalPPS:
+			params = append(params, n)
+			continue
+		case nalAUD:
+			continue
+		case nalIDR:
+			idr = true
+		}
+		body = binary.BigEndian.AppendUint32(body, uint32(len(n)))
+		body = append(body, n...)
+	}
+	return body, idr, params
 }
 
 // duration gives the last frame its length, ending where the frame at ts
@@ -227,6 +237,13 @@ func (m *Muxer) moof(dataOffset uint32) []byte {
 }
 
 func (m *Muxer) initSegment() []byte {
+	return movie(m.info, m.sps, m.pps, 0, nil)
+}
+
+// movie builds ftyp and moov. With stbl nil it is a fragmented movie's init
+// segment (empty sample tables, mvex); otherwise stbl's sample tables
+// describe every sample and duration (90 kHz) is the whole length.
+func movie(info SPS, sps, pps []byte, duration uint64, stbl [][]byte) []byte {
 	ftyp := newBox("ftyp")
 	ftyp.raw([]byte("iso5"))
 	ftyp.u32(512)
@@ -236,8 +253,8 @@ func (m *Muxer) initSegment() []byte {
 	mvhd.u32(0)
 	mvhd.u32(0)
 	mvhd.u32(0)
-	mvhd.u32(1000) // timescale
-	mvhd.u32(0)    // duration unknown: fragments follow
+	mvhd.u32(1000)                                // timescale
+	mvhd.u32(uint32(duration * 1000 / Timescale)) // 0: unknown, fragments follow
 	mvhd.u32(0x00010000)
 	mvhd.u16(0x0100)
 	mvhd.raw(make([]byte, 10))
@@ -251,22 +268,22 @@ func (m *Muxer) initSegment() []byte {
 	tkhd.u32(0)
 	tkhd.u32(1) // track ID
 	tkhd.u32(0)
-	tkhd.u32(0) // duration
+	tkhd.u32(uint32(duration * 1000 / Timescale))
 	tkhd.raw(make([]byte, 8))
 	tkhd.u16(0)
 	tkhd.u16(0)
 	tkhd.u16(0)
 	tkhd.u16(0)
 	tkhd.matrix()
-	tkhd.u32(uint32(m.info.Width) << 16)
-	tkhd.u32(uint32(m.info.Height) << 16)
+	tkhd.u32(uint32(info.Width) << 16)
+	tkhd.u32(uint32(info.Height) << 16)
 
 	mdhd := newBox("mdhd")
 	mdhd.u32(0)
 	mdhd.u32(0)
 	mdhd.u32(0)
 	mdhd.u32(Timescale)
-	mdhd.u32(0)
+	mdhd.u32(uint32(duration))
 	mdhd.u16(0x55c4) // "und"
 	mdhd.u16(0)
 
@@ -289,19 +306,19 @@ func (m *Muxer) initSegment() []byte {
 	dref.raw(urlb.bytes())
 
 	avcC := newBox("avcC")
-	avcC.raw([]byte{1, m.sps[1], m.sps[2], m.sps[3], 0xff, 0xe1})
-	avcC.u16(uint16(len(m.sps)))
-	avcC.raw(m.sps)
+	avcC.raw([]byte{1, sps[1], sps[2], sps[3], 0xff, 0xe1})
+	avcC.u16(uint16(len(sps)))
+	avcC.raw(sps)
 	avcC.raw([]byte{1})
-	avcC.u16(uint16(len(m.pps)))
-	avcC.raw(m.pps)
+	avcC.u16(uint16(len(pps)))
+	avcC.raw(pps)
 
 	avc1 := newBox("avc1")
 	avc1.raw(make([]byte, 6))
 	avc1.u16(1) // data reference index
 	avc1.raw(make([]byte, 16))
-	avc1.u16(uint16(m.info.Width))
-	avc1.u16(uint16(m.info.Height))
+	avc1.u16(uint16(info.Width))
+	avc1.u16(uint16(info.Height))
 	avc1.u32(0x00480000) // 72 dpi
 	avc1.u32(0x00480000)
 	avc1.u32(0)
@@ -324,8 +341,11 @@ func (m *Muxer) initSegment() []byte {
 		}
 		return b.bytes()
 	}
-	stbl := box("stbl", stsd.bytes(), empty("stts", 1), empty("stsc", 1), empty("stsz", 2), empty("stco", 1))
-	minf := box("minf", vmhd.bytes(), box("dinf", dref.bytes()), stbl)
+	tables := stbl
+	if tables == nil {
+		tables = [][]byte{empty("stts", 1), empty("stsc", 1), empty("stsz", 2), empty("stco", 1)}
+	}
+	minf := box("minf", vmhd.bytes(), box("dinf", dref.bytes()), box("stbl", append([][]byte{stsd.bytes()}, tables...)...))
 	mdia := box("mdia", mdhd.bytes(), hdlr.bytes(), minf)
 	trak := box("trak", tkhd.bytes(), mdia)
 
@@ -338,6 +358,9 @@ func (m *Muxer) initSegment() []byte {
 	trex.u32(0)
 
 	moov := box("moov", mvhd.bytes(), trak, box("mvex", trex.bytes()))
+	if stbl != nil {
+		moov = box("moov", mvhd.bytes(), trak)
+	}
 	return append(ftyp.bytes(), moov...)
 }
 

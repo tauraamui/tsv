@@ -70,7 +70,7 @@ func get(t *testing.T, h http.Handler, url string) *httptest.ResponseRecorder {
 func msT(tm time.Time) int64 { return tm.UnixMilli() }
 
 func TestAPI(t *testing.T) {
-	h := Handler(testStore(t))
+	h := Handler(testStore(t), Options{})
 
 	if w := get(t, h, "/api/cameras"); w.Body.String() != "[\"cam1\"]\n" {
 		t.Errorf("cameras: %q", w.Body.String())
@@ -117,6 +117,18 @@ func TestAPI(t *testing.T) {
 	if w := get(t, h, fmt.Sprintf("/video?cam=cam1&from=%d", msT(t0.Add(-48*time.Hour)))); w.Code != http.StatusNotFound {
 		t.Errorf("video with no footage: %d", w.Code)
 	}
+	w = get(t, h, fmt.Sprintf("/download?cam=cam1&from=%d&to=%d", msT(t0.Add(5*time.Minute)), msT(t0.Add(310*time.Second))))
+	body, _ = io.ReadAll(w.Body)
+	if w.Code != 200 || w.Header().Get("Content-Length") != fmt.Sprint(len(body)) || string(body[4:8]) != "ftyp" || string(body[36:40]) != "moov" {
+		t.Fatalf("download: %d length %s of %d, %q", w.Code, w.Header().Get("Content-Length"), len(body), body[:40])
+	}
+	if cd := w.Header().Get("Content-Disposition"); cd != `attachment; filename="cam1_`+time.Unix(0, msT(t0.Add(5*time.Minute))*1e6).Format("2006-01-02_15-04-05")+`.mp4"` {
+		t.Errorf("download name %s", cd)
+	}
+	if w := get(t, h, fmt.Sprintf("/download?cam=cam1&from=%d&to=%d", msT(t0), msT(t0.Add(2*time.Hour)))); w.Code != http.StatusBadRequest {
+		t.Errorf("over-long download: %d", w.Code)
+	}
+
 	// The test footage is from the past: nothing is being recorded now.
 	if w := get(t, h, "/live?cam=cam1"); w.Code != http.StatusServiceUnavailable {
 		t.Errorf("live with no recorder: %d %s", w.Code, w.Body.String())

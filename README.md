@@ -86,8 +86,8 @@ See `format.go` for exact offsets.
 | `tsv/reolink` | polls the camera's own motion/AI detectors (`GetMdState`, `GetAiState`) for events |
 | `cmd/tsvd` | recorder daemon: RTSP → TSV, detector events, retention |
 | `cmd/tsvctl` | `query`, `at`, `export`, `live`, `serve`, `inspect`, `annotate`, `rm` |
-| `tsv/fmp4` | fragmented-MP4 muxer: H.264 access units to browser-playable video, timed from the recorded timestamps, no re-encode |
-| `tsv/web` | HTTP API and page behind `tsvctl serve`: a day's coverage and events, keyframe lookup, fMP4 video from any instant, and live video followed from the file being recorded; the page has day and hour timelines, kind filters, an event list and a live view |
+| `tsv/fmp4` | MP4 from H.264 access units, timed from the recorded timestamps, no re-encode: fragmented for streaming, or a regular file with the index first for downloads |
+| `tsv/web` | HTTP API and page behind `tsvctl serve`: a day's coverage and events, keyframe lookup, fMP4 video from any instant, and live video followed from the file being recorded; MP4 downloads (index first, exact length, no ffmpeg) and event thumbnails (ffmpeg, cached); the page has day and hour timelines, kind filters, an event list with thumbnails and downloads, and a live view |
 | `tsv/detect` | YOLOX output decoding, NMS, a frame-to-frame tracker and the rules that turn tracks into events (pure Go) |
 | `cmd/tsvdetect` | offline detector: decodes stored motion events (ffmpeg, VAAPI), runs YOLOX-s via ONNX Runtime, annotates people, vehicles and animals |
 
