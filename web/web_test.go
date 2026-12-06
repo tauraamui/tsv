@@ -117,4 +117,8 @@ func TestAPI(t *testing.T) {
 	if w := get(t, h, fmt.Sprintf("/video?cam=cam1&from=%d", msT(t0.Add(-48*time.Hour)))); w.Code != http.StatusNotFound {
 		t.Errorf("video with no footage: %d", w.Code)
 	}
+	// The test footage is from the past: nothing is being recorded now.
+	if w := get(t, h, "/live?cam=cam1"); w.Code != http.StatusServiceUnavailable {
+		t.Errorf("live with no recorder: %d %s", w.Code, w.Body.String())
+	}
 }

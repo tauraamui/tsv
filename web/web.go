@@ -9,6 +9,9 @@
 //	GET /api/day?cam=&from=&to=       {"coverage": [[start, end], ...], "events": [...]}
 //	                                  (the caller picks the bounds, so "a day" is in its own time zone)
 //	GET /video?cam=&from=[&to=]       fMP4 from the keyframe at or before from
+//	GET /live?cam=                    fMP4 as it is recorded, from the newest keyframe; never ends
+//	                                  (X-TSV-Start: first frame's ms, X-TSV-Codec: for MediaSource);
+//	                                  503 if the camera is not recording
 //
 // It has no login of its own: listen on localhost and reach it through
 // something that does (tailscale serve, an SSH tunnel).
@@ -21,6 +24,7 @@ import (
 	"io/fs"
 	"log"
 	"net/http"
+	"os"
 	"strconv"
 	"time"
 
@@ -42,6 +46,7 @@ func Handler(store tsv.Store) http.Handler {
 	mux.HandleFunc("GET /api/at", s.at)
 	mux.HandleFunc("GET /api/day", s.day)
 	mux.HandleFunc("GET /video", s.video)
+	mux.HandleFunc("GET /live", s.live)
 	sub, _ := fs.Sub(static, "static")
 	mux.Handle("GET /", http.FileServerFS(sub))
 	return mux
@@ -250,4 +255,60 @@ func (s *server) day(w http.ResponseWriter, r *http.Request) {
 		evs = append(evs, e)
 	}
 	writeJSON(w, map[string]any{"coverage": cov, "events": evs})
+}
+
+// LiveIdle is how long /live waits for a frame before giving up.
+const LiveIdle = 10 * time.Second
+
+// liveWriter sends the response headers with the first bytes, once the
+// muxer knows the stream's start time and codec.
+type liveWriter struct {
+	w       http.ResponseWriter
+	rc      *http.ResponseController
+	mx      *fmp4.Muxer
+	started bool
+}
+
+func (l *liveWriter) Write(p []byte) (int, error) {
+	if !l.started {
+		l.started = true
+		h := l.w.Header()
+		h.Set("Content-Type", "video/mp4")
+		h.Set("Cache-Control", "no-store")
+		h.Set("X-TSV-Start", strconv.FormatInt(ms(l.mx.StartTS()), 10))
+		h.Set("X-TSV-Codec", l.mx.Info().Codec())
+		h.Set("X-Accel-Buffering", "no")
+	}
+	n, err := l.w.Write(p)
+	if err == nil {
+		err = l.rc.Flush()
+	}
+	return n, err
+}
+
+func (s *server) live(w http.ResponseWriter, r *http.Request) {
+	cam, err := s.camera(r)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	lw := &liveWriter{w: w, rc: http.NewResponseController(w)}
+	mx := fmp4.NewMuxer(lw, nil)
+	mx.FragmentDur = 250 * time.Millisecond // don't hold frames back for a whole GOP
+	lw.mx = mx
+	ctx := r.Context()
+	err = s.store.Follow(ctx, cam, LiveIdle, func(rec tsv.Record) error {
+		return mx.WriteFrame(rec.TS, rec.Key(), rec.Payload)
+	})
+	if !lw.started {
+		if errors.Is(err, tsv.ErrNotRecording) || errors.Is(err, os.ErrNotExist) {
+			http.Error(w, "camera not recording", http.StatusServiceUnavailable)
+		} else if err != nil && ctx.Err() == nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+		}
+		return
+	}
+	if err != nil && ctx.Err() == nil && !errors.Is(err, tsv.ErrNotRecording) && !errors.Is(err, fmp4.ErrNewSPS) {
+		log.Printf("live %s: %v", cam, err)
+	}
 }

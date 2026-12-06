@@ -24,6 +24,8 @@
   .left { display: flex; flex-direction: column; min-width: 0; overflow: auto; }
   .player { position: relative; background: #000; }
   video { display: block; width: 100%; max-height: 62vh; background: #000; }
+  #live.on { border-color: #ff6b6b; color: #ff6b6b; }
+  .clock.live::before { content: "● LIVE "; color: #ff6b6b; }
   .clock { position: absolute; top: .5rem; left: .5rem; padding: .1rem .45rem; border-radius: 4px; background: rgba(0,0,0,.6); font-variant-numeric: tabular-nums; }
   .nav { display: flex; flex-wrap: wrap; gap: .35rem; padding: .5rem .6rem; justify-content: center; }
   .status { color: var(--dim); padding: 0 .6rem; min-height: 1.4em; }
@@ -54,6 +56,7 @@
   <input id="day" type="date" aria-label="Day">
   <button id="nextDay" title="Next day">▶</button>
   <button id="today">Today</button>
+  <button id="live" title="Watch as it is recorded">● Live</button>
   <span class="spacer"></span>
   <input id="when" type="datetime-local" step="1" aria-label="Time">
   <button id="go">Play</button>
@@ -128,6 +131,7 @@ async function loadDay(ms) {
 }
 
 async function play(ms) {
+  stopLive();
   status.textContent = "";
   const r = await fetch(`api/at?cam=${encodeURIComponent(cam())}&t=${Math.round(ms)}`);
   if (!r.ok) { status.textContent = (await r.text()).trim() + " (" + new Date(ms).toLocaleString() + ")"; return; }
@@ -143,6 +147,7 @@ async function play(ms) {
 
 // Seek within what has loaded when possible; anything else is a new stream.
 function goTo(ms) {
+  if (live) live.follow = false; // looking back: stop chasing the live edge
   const t = (ms - start) / 1000;
   const loaded = start && v.buffered.length && t >= 0 && t <= v.buffered.end(v.buffered.length - 1);
   if (loaded) v.currentTime = t; else play(ms);
@@ -230,6 +235,58 @@ function renderTimelines() {
   $("hourLabel").textContent = `${hhmmss(hFrom).slice(0, 5)}–${hhmmss(hFrom + HOUR).slice(0, 5)}`;
 }
 
+// Live: fMP4 from /live fed through MediaSource, so the page can read when
+// the stream starts and keep playback near its newest frame.
+let live = null;
+function stopLive() {
+  if (!live) return;
+  live.ctrl.abort(); clearTimeout(live.retry);
+  live = null;
+  $("live").classList.remove("on"); $("clock").classList.remove("live");
+}
+async function goLive() {
+  stopLive();
+  const me = live = { ctrl: new AbortController(), follow: true };
+  $("live").classList.add("on");
+  const again = (msg, wait) => {
+    status.textContent = msg;
+    if (live === me) me.retry = setTimeout(() => { if (live === me) goLive(); }, wait);
+  };
+  let r;
+  try { r = await fetch(`live?cam=${encodeURIComponent(cam())}`, { signal: me.ctrl.signal }); }
+  catch { if (live === me) again("Live: connection lost, retrying…", 3000); return; }
+  if (!r.ok) { again(`Live: ${(await r.text()).trim()}, retrying…`, 10000); return; }
+  status.textContent = "";
+  history.replaceState(null, "", `#${cam()}/live`);
+  start = Number(r.headers.get("X-TSV-Start"));
+  const type = `video/mp4; codecs="${r.headers.get("X-TSV-Codec")}"`;
+  if (!window.MediaSource || !MediaSource.isTypeSupported(type)) { status.textContent = "This browser cannot play " + type; stopLive(); return; }
+  if (midnight(Date.now()) !== dayStart) loadDay(Date.now());
+  const msrc = new MediaSource();
+  v.src = URL.createObjectURL(msrc);
+  await new Promise(res => msrc.addEventListener("sourceopen", res, { once: true }));
+  const sb = msrc.addSourceBuffer(type);
+  const updated = () => new Promise(res => sb.addEventListener("updateend", res, { once: true }));
+  const reader = r.body.getReader();
+  let playing = false;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done || live !== me) break;
+      sb.appendBuffer(value); await updated();
+      const b = v.buffered; if (!b.length) continue;
+      const edge = b.end(b.length - 1);
+      if (!playing) { v.currentTime = Math.max(b.start(0), edge - 0.3); v.play().catch(() => {}); playing = true; }
+      else if (me.follow && edge - v.currentTime > 2.5) v.currentTime = edge - 0.3; // fell behind: catch up
+      $("clock").classList.toggle("live", me.follow);
+      // Keep about a minute to look back on, drop the rest.
+      if (v.currentTime - b.start(0) > 90) { sb.remove(b.start(0), v.currentTime - 60); await updated(); }
+    }
+  } catch (e) { if (live !== me) return; }
+  if (live === me) again("Live: stream ended, reconnecting…", 2000);
+}
+$("live").onclick = () => live ? play(now()) : goLive();
+
 // Mark the event under the playhead and keep the timelines' playhead moving.
 let lastDraw = 0;
 function tick() {
@@ -273,9 +330,9 @@ setInterval(() => { if (dayStart === midnight(Date.now())) loadDay(dayStart); },
   for (const c of cams) $("cam").add(new Option(c, c));
   const [c, t] = location.hash.slice(1).split("/");
   if (c && cams.includes(c)) $("cam").value = c;
-  $("when").value = localInput(t ? Number(t) : Date.now() - 10 * 60000);
-  await loadDay(t ? Number(t) : Date.now());
-  if (t) play(Number(t));
+  $("when").value = localInput(t && t !== "live" ? Number(t) : Date.now() - 10 * 60000);
+  await loadDay(t && t !== "live" ? Number(t) : Date.now());
+  if (t === "live") goLive(); else if (t) play(Number(t));
 })();
 </script>
 </body>

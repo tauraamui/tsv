@@ -120,11 +120,10 @@ func (m *Muxer) WriteFrame(ts int64, key bool, annexB []byte) error {
 		if err != nil {
 			return err
 		}
-		m.info = info
+		m.info, m.started, m.startTS = info, true, ts // set first: the writer may report them
 		if _, err := m.w.Write(m.initSegment()); err != nil {
 			return err
 		}
-		m.started, m.startTS = true, ts
 	}
 	s := &sample{ts: ts, key: key, data: body}
 	if m.last != nil {

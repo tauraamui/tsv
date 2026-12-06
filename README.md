@@ -87,7 +87,7 @@ See `format.go` for exact offsets.
 | `cmd/tsvd` | recorder daemon: RTSP → TSV, detector events, retention |
 | `cmd/tsvctl` | `query`, `at`, `export`, `live`, `serve`, `inspect`, `annotate`, `rm` |
 | `tsv/fmp4` | fragmented-MP4 muxer: H.264 access units to browser-playable video, timed from the recorded timestamps, no re-encode |
-| `tsv/web` | HTTP API and page behind `tsvctl serve`: a day's coverage and events, keyframe lookup, fMP4 video from any instant; the page has day and hour timelines, kind filters and an event list |
+| `tsv/web` | HTTP API and page behind `tsvctl serve`: a day's coverage and events, keyframe lookup, fMP4 video from any instant, and live video followed from the file being recorded; the page has day and hour timelines, kind filters, an event list and a live view |
 | `tsv/detect` | YOLOX output decoding, NMS, a frame-to-frame tracker and the rules that turn tracks into events (pure Go) |
 | `cmd/tsvdetect` | offline detector: decodes stored motion events (ffmpeg, VAAPI), runs YOLOX-s via ONNX Runtime, annotates people, vehicles and animals |
 
