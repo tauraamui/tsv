@@ -5,89 +5,276 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>TSV</title>
 <style>
-  :root { color-scheme: dark; --bg: #111; --fg: #ddd; --dim: #888; --accent: #6cf; }
+  :root {
+    color-scheme: dark;
+    --bg: #101113; --panel: #18191c; --line: #2a2c31; --fg: #dcdde0; --dim: #8b8e96; --accent: #6cc4ff;
+    --cov: #3a3d44;
+    --motion: #8790a3; --person: #ffa94d; --vehicle: #4dd0e1; --animal: #8bd17c; --face: #f783ac; --manual: #ffd43b; --unknown: #adb5bd;
+  }
   * { box-sizing: border-box; }
-  body { margin: 0; background: var(--bg); color: var(--fg); font: 15px/1.4 system-ui, sans-serif; }
-  header { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; padding: .6rem; }
-  header h1 { font-size: 1rem; margin: 0 .5rem 0 0; }
-  select, input, button { font: inherit; color: inherit; background: #222; border: 1px solid #333; border-radius: 6px; padding: .35rem .6rem; }
+  body { margin: 0; background: var(--bg); color: var(--fg); font: 14px/1.4 system-ui, sans-serif; }
+  header { display: flex; flex-wrap: wrap; gap: .4rem; align-items: center; padding: .5rem .6rem; border-bottom: 1px solid var(--line); }
+  header h1 { font-size: 1rem; margin: 0 .4rem 0 0; letter-spacing: .05em; }
+  select, input, button { font: inherit; color: inherit; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: .3rem .55rem; }
   button { cursor: pointer; }
   button:hover { border-color: var(--accent); }
+  .spacer { flex: 1; }
+  main { display: grid; grid-template-columns: minmax(0, 1fr) 22rem; gap: 0; height: calc(100vh - 2.9rem); }
+  @media (max-width: 900px) { main { grid-template-columns: 1fr; height: auto; } }
+  .left { display: flex; flex-direction: column; min-width: 0; overflow: auto; }
   .player { position: relative; background: #000; }
-  video { display: block; width: 100%; max-height: calc(100vh - 7rem); background: #000; }
-  .clock { position: absolute; top: .5rem; left: .5rem; padding: .15rem .45rem; border-radius: 4px;
-           background: rgba(0,0,0,.6); font-variant-numeric: tabular-nums; }
-  .nav { display: flex; flex-wrap: wrap; gap: .4rem; padding: .6rem; justify-content: center; }
+  video { display: block; width: 100%; max-height: 62vh; background: #000; }
+  .clock { position: absolute; top: .5rem; left: .5rem; padding: .1rem .45rem; border-radius: 4px; background: rgba(0,0,0,.6); font-variant-numeric: tabular-nums; }
+  .nav { display: flex; flex-wrap: wrap; gap: .35rem; padding: .5rem .6rem; justify-content: center; }
   .status { color: var(--dim); padding: 0 .6rem; min-height: 1.4em; }
+  .timeline { padding: .2rem .6rem .6rem; }
+  .tl-label { color: var(--dim); font-size: 12px; margin: .3rem 0 .15rem; display: flex; justify-content: space-between; }
+  svg.tl { display: block; width: 100%; height: 44px; cursor: pointer; touch-action: manipulation; user-select: none; }
+  svg.tl text { fill: var(--dim); font-size: 10px; }
+  aside { border-left: 1px solid var(--line); display: flex; flex-direction: column; min-height: 0; }
+  @media (max-width: 900px) { aside { border-left: 0; border-top: 1px solid var(--line); } }
+  .filters { display: flex; flex-wrap: wrap; gap: .3rem; padding: .5rem .6rem; border-bottom: 1px solid var(--line); }
+  .chip { display: inline-flex; align-items: center; gap: .35rem; padding: .15rem .55rem; border-radius: 999px; font-size: 13px; }
+  .chip.off { opacity: .4; }
+  .dot { width: .6rem; height: .6rem; border-radius: 50%; display: inline-block; flex: none; }
+  .events { list-style: none; margin: 0; padding: 0; overflow: auto; flex: 1; }
+  .events li { display: grid; grid-template-columns: auto auto 1fr auto; gap: .5rem; align-items: center; padding: .4rem .6rem; border-bottom: 1px solid var(--line); cursor: pointer; font-variant-numeric: tabular-nums; }
+  .events li:hover { background: var(--panel); }
+  .events li.current { background: #1d2733; }
+  .events .meta { color: var(--dim); font-size: 12px; text-align: right; }
+  .events .empty { color: var(--dim); cursor: default; display: block; }
+  .badge { font-size: 11px; color: var(--dim); border: 1px solid var(--line); border-radius: 4px; padding: 0 .25rem; margin-left: .3rem; }
 </style>
 </head>
 <body>
 <header>
   <h1>TSV</h1>
   <select id="cam" aria-label="Camera"></select>
+  <button id="prevDay" title="Previous day">◀</button>
+  <input id="day" type="date" aria-label="Day">
+  <button id="nextDay" title="Next day">▶</button>
+  <button id="today">Today</button>
+  <span class="spacer"></span>
   <input id="when" type="datetime-local" step="1" aria-label="Time">
   <button id="go">Play</button>
 </header>
-<div class="player">
-  <video id="v" controls muted playsinline></video>
-  <div class="clock" id="clock"></div>
-</div>
-<div class="nav">
-  <button data-jump="-600">−10 min</button>
-  <button data-jump="-60">−1 min</button>
-  <button data-jump="-10">−10 s</button>
-  <button data-jump="10">+10 s</button>
-  <button data-jump="60">+1 min</button>
-  <button data-jump="600">+10 min</button>
-</div>
-<div class="status" id="status"></div>
+<main>
+  <section class="left">
+    <div class="player">
+      <video id="v" controls muted playsinline></video>
+      <div class="clock" id="clock"></div>
+    </div>
+    <div class="nav">
+      <button id="prevEv" title="Previous event">⏮ event</button>
+      <button data-jump="-600">−10 min</button>
+      <button data-jump="-60">−1 min</button>
+      <button data-jump="-10">−10 s</button>
+      <button data-jump="10">+10 s</button>
+      <button data-jump="60">+1 min</button>
+      <button data-jump="600">+10 min</button>
+      <button id="nextEv" title="Next event">event ⏭</button>
+    </div>
+    <div class="status" id="status"></div>
+    <div class="timeline">
+      <div class="tl-label"><span>Day</span><span id="covText"></span></div>
+      <svg class="tl" id="tlDay" aria-label="Day timeline"></svg>
+      <div class="tl-label"><span id="hourLabel">Hour</span></div>
+      <svg class="tl" id="tlHour" aria-label="Hour timeline"></svg>
+    </div>
+  </section>
+  <aside>
+    <div class="filters" id="filters"></div>
+    <ul class="events" id="events"></ul>
+  </aside>
+</main>
 <script>
 const $ = id => document.getElementById(id);
 const v = $("v"), status = $("status");
-let start = 0; // Unix ms of the keyframe the current stream starts at
+const SVGNS = "http://www.w3.org/2000/svg";
+const HOUR = 3600e3;
+
+let start = 0;          // Unix ms of the keyframe the current stream starts at
+let dayStart = 0;       // local midnight of the day shown, Unix ms
+let data = { coverage: [], events: [] };
+let hidden = new Set(JSON.parse(localStorage.getItem("tsv.hidden") || "[]"));
+
+const kindColor = k => getComputedStyle(document.documentElement).getPropertyValue("--" + k).trim() || "#adb5bd";
+const pad = n => String(n).padStart(2, "0");
+const hhmmss = ms => { const d = new Date(ms); return `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`; };
+const dur = ms => ms < 60e3 ? `${Math.round(ms / 1000)}s` : `${Math.floor(ms / 60e3)}m${pad(Math.round(ms % 60e3 / 1000))}s`;
 
 function localInput(ms) {
   const d = new Date(ms);
   return new Date(ms - d.getTimezoneOffset() * 60000).toISOString().slice(0, 19);
 }
+function midnight(ms) { const d = new Date(ms); return new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime(); }
+function addDays(ms, n) { const d = new Date(ms); return new Date(d.getFullYear(), d.getMonth(), d.getDate() + n).getTime(); }
+function dayInput(ms) { const d = new Date(ms); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; }
 
 // The wall-clock time on screen: stream start plus playback position.
-function now() { return start + v.currentTime * 1000; }
+function now() { return start ? start + v.currentTime * 1000 : 0; }
+const cam = () => $("cam").value;
+const visible = () => data.events.filter(e => !hidden.has(e.kind));
 
-async function play(ms) {
-  const cam = $("cam").value;
-  status.textContent = "";
-  const r = await fetch(`api/at?cam=${encodeURIComponent(cam)}&t=${Math.round(ms)}`);
+async function loadDay(ms) {
+  dayStart = midnight(ms);
+  $("day").value = dayInput(dayStart);
+  const r = await fetch(`api/day?cam=${encodeURIComponent(cam())}&from=${dayStart}&to=${addDays(dayStart, 1)}`);
   if (!r.ok) { status.textContent = (await r.text()).trim(); return; }
-  start = (await r.json()).keyframe;
-  $("when").value = localInput(ms);
-  v.src = `video?cam=${encodeURIComponent(cam)}&from=${start}`;
-  // Begin at the asked-for instant, not the keyframe before it.
-  v.addEventListener("loadedmetadata", () => { v.currentTime = Math.max(0, (ms - start) / 1000); v.play(); }, { once: true });
-  history.replaceState(null, "", `#${cam}/${Math.round(ms)}`);
+  data = await r.json();
+  const covered = data.coverage.reduce((a, [s, e]) => a + e - s, 0);
+  $("covText").textContent = `${(covered / HOUR).toFixed(1)} h recorded, ${data.events.length} events`;
+  renderFilters(); renderEvents(); renderTimelines();
 }
 
-v.addEventListener("timeupdate", () => {
-  if (start) $("clock").textContent = new Date(now()).toLocaleString();
-});
-v.addEventListener("error", () => { status.textContent = "playback failed"; });
+async function play(ms) {
+  status.textContent = "";
+  const r = await fetch(`api/at?cam=${encodeURIComponent(cam())}&t=${Math.round(ms)}`);
+  if (!r.ok) { status.textContent = (await r.text()).trim() + " (" + new Date(ms).toLocaleString() + ")"; return; }
+  start = (await r.json()).keyframe;
+  $("when").value = localInput(ms);
+  v.src = `video?cam=${encodeURIComponent(cam())}&from=${start}`;
+  // Begin at the asked-for instant, not the keyframe before it.
+  v.addEventListener("loadedmetadata", () => { v.currentTime = Math.max(0, (ms - start) / 1000); v.play(); }, { once: true });
+  history.replaceState(null, "", `#${cam()}/${Math.round(ms)}`);
+  if (midnight(ms) !== dayStart) await loadDay(ms);
+  tick();
+}
 
-// Seeking within what has loaded is instant; anything else is a new stream.
+// Seek within what has loaded when possible; anything else is a new stream.
+function goTo(ms) {
+  const t = (ms - start) / 1000;
+  const loaded = start && v.buffered.length && t >= 0 && t <= v.buffered.end(v.buffered.length - 1);
+  if (loaded) v.currentTime = t; else play(ms);
+}
+
+function renderFilters() {
+  const counts = {};
+  for (const e of data.events) counts[e.kind] = (counts[e.kind] || 0) + 1;
+  const f = $("filters"); f.replaceChildren();
+  const kinds = Object.keys(counts).sort();
+  if (!kinds.length) { f.textContent = "No events this day"; f.style.color = "var(--dim)"; return; }
+  f.style.color = "";
+  for (const k of kinds) {
+    const b = document.createElement("button");
+    b.className = "chip" + (hidden.has(k) ? " off" : "");
+    b.innerHTML = `<span class="dot" style="background:${kindColor(k)}"></span>${k} ${counts[k]}`;
+    b.title = hidden.has(k) ? "Show " + k : "Hide " + k;
+    b.onclick = () => {
+      hidden.has(k) ? hidden.delete(k) : hidden.add(k);
+      localStorage.setItem("tsv.hidden", JSON.stringify([...hidden]));
+      renderFilters(); renderEvents(); renderTimelines();
+    };
+    f.append(b);
+  }
+}
+
+function renderEvents() {
+  const ul = $("events"); ul.replaceChildren();
+  const evs = visible().slice().reverse(); // newest first
+  if (!evs.length) { const li = document.createElement("li"); li.className = "empty"; li.textContent = "Nothing to show"; ul.append(li); return; }
+  for (const e of evs) {
+    const li = document.createElement("li");
+    li.dataset.start = e.start;
+    const conf = e.confidence > 0 && e.confidence < 1 ? `${Math.round(e.confidence * 100)}%` : "";
+    li.innerHTML = `<span class="dot" style="background:${kindColor(e.kind)}"></span>
+      <span>${hhmmss(e.start)}</span>
+      <span>${e.kind}${e.annotated ? '<span class="badge" title="added by the offline detector or by hand">late</span>' : ""}${e.ongoing ? '<span class="badge">ongoing</span>' : ""}</span>
+      <span class="meta">${dur(e.end - e.start)} ${conf}</span>`;
+    li.onclick = () => play(e.preroll);
+    ul.append(li);
+  }
+}
+
+// One timeline strip: coverage, event marks, ticks and the playhead.
+function drawStrip(svg, from, to, tickEvery, label) {
+  const W = svg.clientWidth || 600, H = 44, barY = 4, barH = 22;
+  svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
+  svg.replaceChildren();
+  const x = ms => (ms - from) / (to - from) * W;
+  const rect = (x0, x1, y, h, fill, title) => {
+    const r = document.createElementNS(SVGNS, "rect");
+    r.setAttribute("x", x0); r.setAttribute("y", y); r.setAttribute("width", Math.max(x1 - x0, 1.5)); r.setAttribute("height", h);
+    r.setAttribute("fill", fill);
+    if (title) { const t = document.createElementNS(SVGNS, "title"); t.textContent = title; r.append(t); }
+    svg.append(r);
+  };
+  rect(0, W, barY, barH, "#1c1d21");
+  for (const [s, e] of data.coverage) if (e > from && s < to) rect(x(Math.max(s, from)), x(Math.min(e, to)), barY, barH, kindColor("cov"));
+  for (const e of visible()) if (e.end > from && e.start < to)
+    rect(x(Math.max(e.start, from)), x(Math.min(e.end, to)), barY + 3, barH - 6, kindColor(e.kind), `${e.kind} ${hhmmss(e.start)} (${dur(e.end - e.start)})`);
+  for (let t = Math.ceil(from / tickEvery) * tickEvery; t <= to; t += tickEvery) {
+    rect(x(t), x(t) + 1, barY + barH, 4, "#555");
+    const tx = document.createElementNS(SVGNS, "text");
+    tx.setAttribute("x", Math.min(Math.max(x(t), 12), W - 12)); tx.setAttribute("y", H - 3); tx.setAttribute("text-anchor", "middle");
+    tx.textContent = label(t); svg.append(tx);
+  }
+  const p = now();
+  if (p >= from && p <= to) rect(x(p) - 1, x(p) + 1, 0, barY + barH + 4, kindColor("accent"));
+  svg.onclick = ev => {
+    const b = svg.getBoundingClientRect();
+    goTo(from + (ev.clientX - b.left) / b.width * (to - from));
+  };
+}
+
+function renderTimelines() {
+  // Hour strip: the hour around the playhead, or the latest hour with footage.
+  let centre = now();
+  if (!centre || midnight(centre) !== dayStart) {
+    const last = data.coverage.length ? data.coverage[data.coverage.length - 1][1] : dayStart + HOUR / 2;
+    centre = last;
+  }
+  const hFrom = Math.max(dayStart, Math.min(centre - HOUR / 2, addDays(dayStart, 1) - HOUR));
+  drawStrip($("tlDay"), dayStart, addDays(dayStart, 1), 3 * HOUR, t => pad(new Date(t).getHours()));
+  drawStrip($("tlHour"), hFrom, hFrom + HOUR, 10 * 60e3, t => { const d = new Date(t); return `${pad(d.getHours())}:${pad(d.getMinutes())}`; });
+  $("hourLabel").textContent = `${hhmmss(hFrom).slice(0, 5)}–${hhmmss(hFrom + HOUR).slice(0, 5)}`;
+}
+
+// Mark the event under the playhead and keep the timelines' playhead moving.
+let lastDraw = 0;
+function tick() {
+  const p = now();
+  if (start) $("clock").textContent = new Date(p).toLocaleString();
+  for (const li of $("events").children) {
+    const e = data.events.find(e => String(e.start) === li.dataset.start);
+    li.classList.toggle("current", !!e && p >= e.preroll && p <= e.end);
+  }
+  if (performance.now() - lastDraw > 500) { lastDraw = performance.now(); renderTimelines(); }
+}
+v.addEventListener("timeupdate", tick);
+v.addEventListener("error", () => { if (v.src) status.textContent = "playback failed"; });
+
 document.querySelectorAll("[data-jump]").forEach(b => b.addEventListener("click", () => {
-  const to = now() + Number(b.dataset.jump) * 1000;
-  const t = (to - start) / 1000;
-  const loaded = v.buffered.length && t >= 0 && t <= v.buffered.end(v.buffered.length - 1);
-  if (start && loaded) v.currentTime = t; else play(to);
+  const base = now() || Date.now() - 60e3;
+  goTo(base + Number(b.dataset.jump) * 1000);
 }));
-
-$("go").addEventListener("click", () => play(new Date($("when").value).getTime()));
+$("prevEv").onclick = () => {
+  const p = now() || Date.now();
+  const e = visible().filter(e => e.preroll < p - 3000).pop();
+  if (e) play(e.preroll); else status.textContent = "No earlier event this day";
+};
+$("nextEv").onclick = () => {
+  const p = now() || dayStart;
+  const e = visible().find(e => e.preroll > p + 1000);
+  if (e) play(e.preroll); else status.textContent = "No later event this day";
+};
+$("go").onclick = () => play(new Date($("when").value).getTime());
+$("day").onchange = () => { const [y, m, d] = $("day").value.split("-").map(Number); loadDay(new Date(y, m - 1, d).getTime()); };
+$("prevDay").onclick = () => loadDay(addDays(dayStart, -1));
+$("nextDay").onclick = () => loadDay(addDays(dayStart, 1));
+$("today").onclick = () => loadDay(Date.now());
+$("cam").onchange = () => loadDay(dayStart);
+addEventListener("resize", renderTimelines);
+// Today's page picks up new footage and events.
+setInterval(() => { if (dayStart === midnight(Date.now())) loadDay(dayStart); }, 60e3);
 
 (async () => {
   const cams = await (await fetch("api/cameras")).json();
   for (const c of cams) $("cam").add(new Option(c, c));
-  const [cam, t] = location.hash.slice(1).split("/");
-  if (cam && cams.includes(cam)) $("cam").value = cam;
+  const [c, t] = location.hash.slice(1).split("/");
+  if (c && cams.includes(c)) $("cam").value = c;
   $("when").value = localInput(t ? Number(t) : Date.now() - 10 * 60000);
+  await loadDay(t ? Number(t) : Date.now());
   if (t) play(Number(t));
 })();
 </script>

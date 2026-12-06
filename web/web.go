@@ -5,7 +5,9 @@
 // Times in the API are Unix milliseconds.
 //
 //	GET /api/cameras                  ["cam1", ...]
-//	GET /api/at?cam=&t=               {"keyframe": ms, "file": "..."}: where playback of t starts
+//	GET /api/at?cam=&t=               {"keyframe": ms}: where playback of t starts
+//	GET /api/day?cam=&from=&to=       {"coverage": [[start, end], ...], "events": [...]}
+//	                                  (the caller picks the bounds, so "a day" is in its own time zone)
 //	GET /video?cam=&from=[&to=]       fMP4 from the keyframe at or before from
 //
 // It has no login of its own: listen on localhost and reach it through
@@ -38,6 +40,7 @@ func Handler(store tsv.Store) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/cameras", s.cameras)
 	mux.HandleFunc("GET /api/at", s.at)
+	mux.HandleFunc("GET /api/day", s.day)
 	mux.HandleFunc("GET /video", s.video)
 	sub, _ := fs.Sub(static, "static")
 	mux.Handle("GET /", http.FileServerFS(sub))
@@ -187,4 +190,64 @@ func (s *server) video(w http.ResponseWriter, r *http.Request) {
 	if err != nil && ctx.Err() == nil && !errors.Is(err, fmp4.ErrNewSPS) {
 		log.Printf("video %s %d: %v", cam, ms(from), err)
 	}
+}
+
+// MaxDay caps one /api/day request.
+const MaxDay = 7 * 24 * time.Hour
+
+// Event is one event as the API returns it.
+type Event struct {
+	Kind       string  `json:"kind"`
+	Start      int64   `json:"start"`
+	End        int64   `json:"end"`
+	Preroll    int64   `json:"preroll"` // keyframe to start playing from
+	Confidence float32 `json:"confidence"`
+	Ongoing    bool    `json:"ongoing,omitempty"`
+	Annotated  bool    `json:"annotated,omitempty"` // added after recording (detector or by hand)
+}
+
+func (s *server) day(w http.ResponseWriter, r *http.Request) {
+	cam, err := s.camera(r)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	from, err := msParam(r, "from")
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	to, err := msParam(r, "to")
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	if to <= from || to-from > int64(MaxDay) {
+		http.Error(w, "to must be after from, at most 7 days on", http.StatusBadRequest)
+		return
+	}
+	spans, err := s.store.Coverage(cam, from, to)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	clips, _, err := s.store.Find(tsv.Query{Cameras: []string{cam}, From: from, To: to})
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	cov := make([][2]int64, 0, len(spans))
+	for _, sp := range spans {
+		cov = append(cov, [2]int64{ms(sp.Start), ms(sp.End)})
+	}
+	evs := make([]Event, 0, len(clips))
+	for _, c := range clips {
+		e := Event{Kind: c.Kind.String(), Start: ms(c.Start), End: ms(c.End), Preroll: ms(c.Start),
+			Confidence: c.Confidence, Ongoing: c.Ongoing, Annotated: c.Annotated}
+		if len(c.Segments) > 0 {
+			e.Preroll = ms(c.Segments[0].KeyTS)
+		}
+		evs = append(evs, e)
+	}
+	writeJSON(w, map[string]any{"coverage": cov, "events": evs})
 }
