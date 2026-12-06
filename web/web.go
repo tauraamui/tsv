@@ -34,6 +34,7 @@ import (
 	"errors"
 	"io/fs"
 	"log"
+	"mime"
 	"net/http"
 	"os"
 	"sort"
@@ -46,6 +47,11 @@ import (
 
 //go:embed static
 var static embed.FS
+
+func init() {
+	// Not in Go's built-in table; browsers want this type for the manifest.
+	mime.AddExtensionType(".webmanifest", "application/manifest+json")
+}
 
 // MaxRange caps one /video request; a player asks again to go further.
 const MaxRange = 2 * time.Hour

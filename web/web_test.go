@@ -134,3 +134,27 @@ func TestAPI(t *testing.T) {
 		t.Errorf("live with no recorder: %d %s", w.Code, w.Body.String())
 	}
 }
+
+func TestPWA(t *testing.T) {
+	h := Handler(testStore(t), Options{})
+	w := get(t, h, "/manifest.webmanifest")
+	if ct := w.Header().Get("Content-Type"); ct != "application/manifest+json" {
+		t.Errorf("manifest type %q", ct)
+	}
+	var m struct {
+		StartURL string `json:"start_url"`
+		Display  string
+		Icons    []struct{ Src, Purpose string }
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &m); err != nil {
+		t.Fatal(err)
+	}
+	if m.StartURL != "./" || m.Display != "standalone" || len(m.Icons) == 0 {
+		t.Errorf("manifest %+v", m)
+	}
+	for _, ic := range append(m.Icons, struct{ Src, Purpose string }{Src: "sw.js"}) {
+		if w := get(t, h, "/"+ic.Src); w.Code != 200 || w.Body.Len() == 0 {
+			t.Errorf("%s: %d", ic.Src, w.Code)
+		}
+	}
+}

@@ -1,0 +1,28 @@
+# The web front end (tsvctl serve) on localhost:8484, for phones to reach
+# over the tailnet with tailscale serve (HTTPS, tailnet only, never public).
+#
+#   install:  ln -sf $PWD/tsvweb.service ~/.config/systemd/user/
+#             systemctl --user daemon-reload
+#             systemctl --user enable --now tsvweb
+#   tailnet:  tailscale serve --bg --https=443 http://127.0.0.1:8484
+#             (needs HTTPS certificates turned on for the tailnet once:
+#             admin console -> DNS -> HTTPS Certificates)
+#   logs:     journalctl --user -u tsvweb -f
+#
+# Add -writers you@example.com,them@example.com to ExecStart to let only
+# those Tailscale logins hide and bookmark; anyone else can only watch.
+[Unit]
+Description=TSV web front end
+Documentation=https://git.catkin.dev/tauraamui/tsv
+After=network-online.target
+StartLimitIntervalSec=0
+
+[Service]
+ExecStartPre=/usr/bin/mountpoint -q /srv/cctv
+ExecStart=%h/go/bin/tsvctl serve -root /srv/cctv/tsv -addr 127.0.0.1:8484
+Restart=always
+RestartSec=5
+Nice=5
+
+[Install]
+WantedBy=default.target

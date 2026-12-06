@@ -87,7 +87,7 @@ See `format.go` for exact offsets.
 | `cmd/tsvd` | recorder daemon: RTSP → TSV, detector events, retention |
 | `cmd/tsvctl` | `query`, `at`, `export`, `live`, `serve`, `inspect`, `annotate`, `rm` |
 | `tsv/fmp4` | MP4 from H.264 access units, timed from the recorded timestamps, no re-encode: fragmented for streaming, or a regular file with the index first for downloads |
-| `tsv/web` | HTTP API and page behind `tsvctl serve`: a day's coverage and events, keyframe lookup, fMP4 video from any instant, and live video followed from the file being recorded; MP4 downloads (index first, exact length, no ffmpeg) and event thumbnails (ffmpeg, cached); the page has day and hour timelines, kind filters, an event list with thumbnails and downloads, and a live view; hiding and restoring events and bookmarks with notes, each logged with the Tailscale login that made it |
+| `tsv/web` | HTTP API and page behind `tsvctl serve`: a day's coverage and events, keyframe lookup, fMP4 video from any instant, and live video followed from the file being recorded; MP4 downloads (index first, exact length, no ffmpeg) and event thumbnails (ffmpeg, cached); the page has day and hour timelines, kind filters, an event list with thumbnails and downloads, and a live view; hiding and restoring events and bookmarks with notes, each logged with the Tailscale login that made it; installable as a phone app (PWA) |
 | `tsv/detect` | YOLOX output decoding, NMS, a frame-to-frame tracker and the rules that turn tracks into events (pure Go) |
 | `cmd/tsvdetect` | offline detector: decodes stored motion events (ffmpeg, VAAPI), runs YOLOX-s via ONNX Runtime, annotates people, vehicles and animals |
 
@@ -139,6 +139,12 @@ bin/tsvctl rm -today -restore -clips all -yes        # undo
 and waits for that mount instead of writing to the root filesystem.
 `deploy/setup-cctv-mount.sh` is the one-off setup: fstab entry by label,
 a udev rule against USB autosuspend, and enabling the unit.
+
+`deploy/tsvweb.service` keeps `tsvctl serve` running on localhost:8484.
+Phones reach it over the tailnet with
+`tailscale serve --bg --https=443 http://127.0.0.1:8484` (HTTPS certificates
+must be turned on for the tailnet). Open the `https://<host>.<tailnet>.ts.net`
+address and use "Add to Home screen" or "Install app" to get it as an app.
 
 ```sh
 journalctl --user -u tsvd@cam1 -f

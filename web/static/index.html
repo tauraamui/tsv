@@ -2,7 +2,11 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#101113">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
 <title>TSV</title>
 <style>
   :root {
@@ -35,6 +39,12 @@
   svg.tl text { fill: var(--dim); font-size: 10px; }
   aside { border-left: 1px solid var(--line); display: flex; flex-direction: column; min-height: 0; }
   @media (max-width: 900px) { aside { border-left: 0; border-top: 1px solid var(--line); } }
+  /* Phones: the page scrolls as one, with the video kept in view above the list. */
+  @media (max-width: 900px) {
+    .left { display: contents; } /* lets the player stick for the whole page, not just its column */
+    .player { position: sticky; top: 0; z-index: 5; }
+    video { max-height: 40vh; }
+  }
   .filters { display: flex; flex-wrap: wrap; gap: .3rem; padding: .5rem .6rem; border-bottom: 1px solid var(--line); }
   .chip { display: inline-flex; align-items: center; gap: .35rem; padding: .15rem .55rem; border-radius: 999px; font-size: 13px; }
   .chip.off { opacity: .4; }
@@ -452,13 +462,30 @@ addEventListener("resize", renderTimelines);
 // Today's page picks up new footage and events.
 setInterval(() => { if (dayStart === midnight(Date.now())) loadDay(dayStart); }, 60e3);
 
+// In the background (app switched away, screen off) live video only costs
+// data and battery: stop it, and pick it up again on return.
+let resumeLive = false;
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) { resumeLive = !!live && live.follow; if (resumeLive) { stopLive(); v.pause(); } }
+  else if (resumeLive) { resumeLive = false; goLive(); }
+  else if (dayStart === midnight(Date.now())) loadDay(dayStart);
+});
+
+if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
+
 (async () => {
-  me = await (await fetch("api/me")).json();
+  try { me = await (await fetch("api/me")).json(); }
+  catch {
+    status.textContent = "Can't reach the camera server. Is Tailscale connected on this phone?";
+    addEventListener("online", () => location.reload(), { once: true });
+    return;
+  }
   $("who").textContent = me.canWrite ? me.name : `${me.name} (view only)`;
   $("mark").hidden = !me.canWrite;
   const cams = await (await fetch("api/cameras")).json();
   for (const c of cams) $("cam").add(new Option(c, c));
-  const [c, t] = location.hash.slice(1).split("/");
+  let [c, t] = location.hash.slice(1).split("/");
+  if (c === "live") [c, t] = [cams[0], "live"]; // the app's Live shortcut
   if (c && cams.includes(c)) $("cam").value = c;
   $("when").value = localInput(t && t !== "live" ? Number(t) : Date.now() - 10 * 60000);
   await loadDay(t && t !== "live" ? Number(t) : Date.now());
