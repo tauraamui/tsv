@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"git.catkin.dev/tauraamui/tsv"
@@ -20,6 +21,8 @@ func cmdServe(args []string) error {
 	root := fs.String("root", defaultRoot(), "store directory ($TSV_ROOT)")
 	addr := fs.String("addr", "127.0.0.1:8484", "listen address")
 	thumbs := fs.String("thumbs", defaultThumbDir(), "thumbnail cache directory (empty: no cache)")
+	auditLog := fs.String("audit", defaultAuditLog(), "log of who hid, restored or bookmarked events (JSON lines)")
+	writers := fs.String("writers", "", "comma-separated Tailscale logins (or local) allowed to hide and bookmark; empty: everyone")
 	fs.Parse(args)
 	if fs.NArg() > 0 {
 		return fmt.Errorf("unexpected argument %q", fs.Arg(0))
@@ -38,7 +41,8 @@ func cmdServe(args []string) error {
 		}()
 	}
 	srv := &http.Server{
-		Handler:           web.Handler(tsv.Store{Root: *root}, web.Options{ThumbDir: *thumbs}),
+		Handler: web.Handler(tsv.Store{Root: *root}, web.Options{
+			ThumbDir: *thumbs, AuditLog: *auditLog, Writers: splitList(*writers)}),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 	return srv.Serve(ln)
@@ -50,4 +54,27 @@ func defaultThumbDir() string {
 		return ""
 	}
 	return filepath.Join(d, "tsv", "thumbs")
+}
+
+// defaultAuditLog is $XDG_STATE_HOME/tsv/audit.jsonl (~/.local/state).
+func defaultAuditLog() string {
+	d := os.Getenv("XDG_STATE_HOME")
+	if d == "" {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return ""
+		}
+		d = filepath.Join(home, ".local", "state")
+	}
+	return filepath.Join(d, "tsv", "audit.jsonl")
+}
+
+func splitList(s string) []string {
+	var out []string
+	for _, p := range strings.Split(s, ",") {
+		if p = strings.TrimSpace(p); p != "" {
+			out = append(out, p)
+		}
+	}
+	return out
 }

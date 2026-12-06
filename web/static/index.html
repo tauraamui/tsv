@@ -52,6 +52,20 @@
   a.dl { color: var(--dim); text-decoration: none; border: 1px solid var(--line); border-radius: 4px; padding: 0 .35rem; }
   a.dl:hover { color: var(--accent); border-color: var(--accent); }
   .events .empty { color: var(--dim); cursor: default; display: block; }
+  .events li.gone { opacity: .5; }
+  .events .note { font-size: 12px; color: var(--fg); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .events .by { font-size: 11px; color: var(--dim); }
+  .acts { display: flex; gap: .25rem; }
+  .acts button { font-size: 12px; padding: 0 .35rem; color: var(--dim); border-radius: 4px; }
+  .acts button:hover { color: var(--accent); }
+  .listopts { display: flex; justify-content: space-between; align-items: center; padding: .3rem .6rem; color: var(--dim); font-size: 12px; border-bottom: 1px solid var(--line); }
+  .listopts label { display: flex; gap: .3rem; align-items: center; cursor: pointer; }
+  .listopts input { padding: 0; }
+  #markForm { display: none; gap: .35rem; padding: 0 .6rem .5rem; justify-content: center; }
+  #markForm.open { display: flex; }
+  #markNote { flex: 1; max-width: 26rem; }
+  .toast { position: fixed; left: 50%; bottom: 1rem; transform: translateX(-50%); background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: .45rem .8rem; display: none; gap: .7rem; align-items: center; box-shadow: 0 4px 16px rgba(0,0,0,.5); z-index: 10; }
+  .toast.show { display: flex; }
   .badge { font-size: 11px; color: var(--dim); border: 1px solid var(--line); border-radius: 4px; padding: 0 .25rem; margin-left: .3rem; }
 </style>
 </head>
@@ -84,7 +98,13 @@
       <button data-jump="600">+10 min</button>
       <button id="nextEv" title="Next event">event ⏭</button>
       <button id="clip" title="Download the minute around the playhead as MP4">⤓ Clip</button>
+      <button id="mark" title="Bookmark this moment" hidden>★ Mark</button>
     </div>
+    <form id="markForm" autocomplete="off">
+      <input id="markNote" maxlength="500" placeholder="Note (optional), e.g. parcel delivered">
+      <button type="submit">Save</button>
+      <button type="button" id="markCancel">Cancel</button>
+    </form>
     <div class="status" id="status"></div>
     <div class="timeline">
       <div class="tl-label"><span>Day</span><span id="covText"></span></div>
@@ -95,9 +115,11 @@
   </section>
   <aside>
     <div class="filters" id="filters"></div>
+    <div class="listopts"><label><input type="checkbox" id="showHidden"> Show hidden</label><span id="who"></span></div>
     <ul class="events" id="events"></ul>
   </aside>
 </main>
+<div class="toast" id="toast"><span id="toastText"></span><button id="toastUndo">Undo</button></div>
 <script>
 const $ = id => document.getElementById(id);
 const v = $("v"), status = $("status");
@@ -107,7 +129,10 @@ const HOUR = 3600e3;
 let start = 0;          // Unix ms of the keyframe the current stream starts at
 let dayStart = 0;       // local midnight of the day shown, Unix ms
 let data = { coverage: [], events: [] };
-let hidden = new Set(JSON.parse(localStorage.getItem("tsv.hidden") || "[]"));
+let hidden = new Set(JSON.parse(localStorage.getItem("tsv.hidden") || "[]")); // kinds filtered out
+let me = { canWrite: false, name: "" };
+let selected = "";      // id of the event last clicked
+$("showHidden").checked = localStorage.getItem("tsv.showHidden") === "1";
 
 const kindColor = k => getComputedStyle(document.documentElement).getPropertyValue("--" + k).trim() || "#adb5bd";
 const pad = n => String(n).padStart(2, "0");
@@ -125,16 +150,20 @@ function dayInput(ms) { const d = new Date(ms); return `${d.getFullYear()}-${pad
 // The wall-clock time on screen: stream start plus playback position.
 function now() { return start ? start + v.currentTime * 1000 : 0; }
 const cam = () => $("cam").value;
-const visible = () => data.events.filter(e => !hidden.has(e.kind));
+const kindName = k => k === "manual" ? "bookmark" : k;
+const esc = s => String(s).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
+// Shown on the timelines and used by prev/next: not filtered out, not hidden.
+const visible = () => data.events.filter(e => !hidden.has(e.kind) && !e.hidden);
 
 async function loadDay(ms) {
   dayStart = midnight(ms);
   $("day").value = dayInput(dayStart);
-  const r = await fetch(`api/day?cam=${encodeURIComponent(cam())}&from=${dayStart}&to=${addDays(dayStart, 1)}`);
+  const r = await fetch(`api/day?cam=${encodeURIComponent(cam())}&from=${dayStart}&to=${addDays(dayStart, 1)}${$("showHidden").checked ? "&hidden=1" : ""}`);
   if (!r.ok) { status.textContent = (await r.text()).trim(); return; }
   data = await r.json();
   const covered = data.coverage.reduce((a, [s, e]) => a + e - s, 0);
-  $("covText").textContent = `${(covered / HOUR).toFixed(1)} h recorded, ${data.events.length} events`;
+  const shown = data.events.filter(e => !e.hidden).length, gone = data.events.length - shown;
+  $("covText").textContent = `${(covered / HOUR).toFixed(1)} h recorded, ${shown} events${gone ? `, ${gone} hidden` : ""}`;
   renderFilters(); renderEvents(); renderTimelines();
 }
 
@@ -163,7 +192,7 @@ function goTo(ms) {
 
 function renderFilters() {
   const counts = {};
-  for (const e of data.events) counts[e.kind] = (counts[e.kind] || 0) + 1;
+  for (const e of data.events) if (!e.hidden) counts[e.kind] = (counts[e.kind] || 0) + 1;
   const f = $("filters"); f.replaceChildren();
   const kinds = Object.keys(counts).sort();
   if (!kinds.length) { f.textContent = "No events this day"; f.style.color = "var(--dim)"; return; }
@@ -171,8 +200,8 @@ function renderFilters() {
   for (const k of kinds) {
     const b = document.createElement("button");
     b.className = "chip" + (hidden.has(k) ? " off" : "");
-    b.innerHTML = `<span class="dot" style="background:${kindColor(k)}"></span>${k} ${counts[k]}`;
-    b.title = hidden.has(k) ? "Show " + k : "Hide " + k;
+    b.innerHTML = `<span class="dot" style="background:${kindColor(k)}"></span>${kindName(k)} ${counts[k]}`;
+    b.title = (hidden.has(k) ? "Show " : "Filter out ") + kindName(k);
     b.onclick = () => {
       hidden.has(k) ? hidden.delete(k) : hidden.add(k);
       localStorage.setItem("tsv.hidden", JSON.stringify([...hidden]));
@@ -184,25 +213,94 @@ function renderFilters() {
 
 function renderEvents() {
   const ul = $("events"); ul.replaceChildren();
-  const evs = visible().slice().reverse(); // newest first
+  const evs = data.events.filter(e => !hidden.has(e.kind)).reverse(); // newest first
   if (!evs.length) { const li = document.createElement("li"); li.className = "empty"; li.textContent = "Nothing to show"; ul.append(li); return; }
   for (const e of evs) {
     const li = document.createElement("li");
-    li.dataset.start = e.start;
+    li.dataset.id = e.id;
+    if (e.hidden) li.className = "gone";
     const conf = e.confidence > 0 && e.confidence < 1 ? `${Math.round(e.confidence * 100)}%` : "";
     const c = encodeURIComponent(cam());
     // The thumbnail shows the middle of the event; the file runs from the
     // preroll to just after the end.
     li.innerHTML = `<span class="thumb"><img loading="lazy" alt="" src="thumb?cam=${c}&t=${Math.round((e.start + e.end) / 2)}" onerror="this.remove()"><span class="dot" style="background:${kindColor(e.kind)}"></span></span>
-      <span class="what"><span>${e.kind}${e.annotated ? '<span class="badge" title="added by the offline detector or by hand">late</span>' : ""}${e.ongoing ? '<span class="badge">ongoing</span>' : ""}</span>
-        <span class="when">${hhmmss(e.start)}</span></span>
+      <span class="what"><span>${kindName(e.kind)}${e.annotated && e.kind !== "manual" ? '<span class="badge" title="added by the offline detector">late</span>' : ""}${e.ongoing ? '<span class="badge">ongoing</span>' : ""}${e.hidden ? '<span class="badge">hidden</span>' : ""}</span>
+        <span class="when">${hhmmss(e.start)}</span>
+        ${e.note ? `<span class="note" title="${esc(e.note)}">${esc(e.note)}</span>` : ""}
+        ${byLine(e)}</span>
       <span class="meta"><span>${dur(e.end - e.start)} ${conf}</span>
-        <a class="dl" title="Download this event as MP4" href="download?cam=${c}&from=${e.preroll}&to=${e.end + 2000}" download>⤓</a></span>`;
+        <span class="acts">${actButton(e)}<a class="dl" title="Download this event as MP4" href="download?cam=${c}&from=${e.preroll}&to=${e.end + 2000}" download>⤓</a></span></span>`;
     li.querySelector("a.dl").onclick = ev => ev.stopPropagation();
-    li.onclick = () => play(e.preroll);
+    const act = li.querySelector("button.act");
+    if (act) act.onclick = ev => { ev.stopPropagation(); setHidden(e, !e.hidden); };
+    li.onclick = () => { selected = e.id; play(e.preroll); };
     ul.append(li);
   }
 }
+
+// Who bookmarked, hid or restored an event, if anyone did.
+function byLine(e) {
+  const l = e.last;
+  if (e.hidden && l && l.action === "hide") return `<span class="by">hidden by ${esc(l.name)} ${ago(l.time)}</span>`;
+  if (e.by) return `<span class="by">by ${esc(e.by)}</span>`;
+  if (l && l.action === "restore") return `<span class="by">restored by ${esc(l.name)}</span>`;
+  return "";
+}
+function ago(ms) {
+  const d = new Date(ms);
+  return midnight(ms) === midnight(Date.now()) ? `at ${hhmmss(ms).slice(0, 5)}` : `on ${d.toLocaleDateString()}`;
+}
+function actButton(e) {
+  if (!me.canWrite || e.ongoing) return "";
+  return e.hidden ? `<button class="act" title="Bring this event back">Restore</button>`
+                  : `<button class="act" title="Hide this event (it stays on disk; Show hidden brings it back)">Hide</button>`;
+}
+
+async function post(path, body) {
+  const r = await fetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  if (!r.ok) throw new Error((await r.text()).trim());
+  return r.json();
+}
+
+let toastTimer = 0;
+function toast(text, undo) {
+  $("toastText").textContent = text;
+  $("toastUndo").hidden = !undo;
+  $("toastUndo").onclick = () => { $("toast").classList.remove("show"); undo(); };
+  $("toast").classList.add("show");
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => $("toast").classList.remove("show"), 6000);
+}
+
+async function setHidden(e, hide) {
+  try { await post(hide ? "api/hide" : "api/restore", { cam: cam(), id: e.id }); }
+  catch (err) { status.textContent = err.message; return; }
+  await loadDay(dayStart);
+  toast(`${hide ? "Hidden" : "Restored"}: ${kindName(e.kind)} at ${hhmmss(e.start)}`, () => setHidden(e, !hide));
+}
+
+// Bookmark the instant on screen (in live view: now), with an optional note.
+$("mark").onclick = () => {
+  $("markForm").dataset.t = Math.round(now() || Date.now() - 1000);
+  $("markForm").classList.add("open");
+  $("markNote").focus();
+};
+$("markCancel").onclick = () => $("markForm").classList.remove("open");
+$("markForm").onsubmit = async ev => {
+  ev.preventDefault();
+  const t = Number($("markForm").dataset.t);
+  let e;
+  try { e = await post("api/bookmark", { cam: cam(), t, note: $("markNote").value }); }
+  catch (err) { status.textContent = "Bookmark: " + err.message; return; }
+  $("markForm").classList.remove("open"); $("markNote").value = "";
+  hidden.delete("manual"); localStorage.setItem("tsv.hidden", JSON.stringify([...hidden]));
+  if (midnight(t) === dayStart) await loadDay(dayStart);
+  toast(`Bookmarked ${hhmmss(t)}`, () => setHidden(e, true));
+};
+$("showHidden").onchange = () => {
+  localStorage.setItem("tsv.showHidden", $("showHidden").checked ? "1" : "0");
+  loadDay(dayStart);
+};
 
 // One timeline strip: coverage, event marks, ticks and the playhead.
 function drawStrip(svg, from, to, tickEvery, label) {
@@ -220,7 +318,7 @@ function drawStrip(svg, from, to, tickEvery, label) {
   rect(0, W, barY, barH, "#1c1d21");
   for (const [s, e] of data.coverage) if (e > from && s < to) rect(x(Math.max(s, from)), x(Math.min(e, to)), barY, barH, kindColor("cov"));
   for (const e of visible()) if (e.end > from && e.start < to)
-    rect(x(Math.max(e.start, from)), x(Math.min(e.end, to)), barY + 3, barH - 6, kindColor(e.kind), `${e.kind} ${hhmmss(e.start)} (${dur(e.end - e.start)})`);
+    rect(x(Math.max(e.start, from)), x(Math.min(e.end, to)), barY + 3, barH - 6, kindColor(e.kind), `${kindName(e.kind)} ${hhmmss(e.start)} (${dur(e.end - e.start)})${e.note ? ": " + e.note : ""}`);
   for (let t = Math.ceil(from / tickEvery) * tickEvery; t <= to; t += tickEvery) {
     rect(x(t), x(t) + 1, barY + barH, 4, "#555");
     const tx = document.createElementNS(SVGNS, "text");
@@ -308,15 +406,23 @@ $("clip").onclick = () => {
 };
 $("live").onclick = () => live ? play(now()) : goLive();
 
-// Mark the event under the playhead and keep the timelines' playhead moving.
+// Mark the one event being watched: the one clicked while the playhead is
+// in it, else the latest-starting event under the playhead (events overlap:
+// a long motion event often spans the vehicle and person events inside it).
 let lastDraw = 0;
+function currentEvent(p) {
+  const inside = e => !e.hidden && p >= e.preroll && p <= e.end + 2000;
+  const sel = data.events.find(e => e.id === selected);
+  if (sel && inside(sel)) return sel;
+  if (sel && p > sel.preroll - 3000 && p < sel.preroll) return sel; // still loading
+  selected = "";
+  return visible().filter(inside).pop();
+}
 function tick() {
   const p = now();
   if (start) $("clock").textContent = new Date(p).toLocaleString();
-  for (const li of $("events").children) {
-    const e = data.events.find(e => String(e.start) === li.dataset.start);
-    li.classList.toggle("current", !!e && p >= e.preroll && p <= e.end);
-  }
+  const cur = currentEvent(p);
+  for (const li of $("events").children) li.classList.toggle("current", !!cur && li.dataset.id === cur.id);
   if (performance.now() - lastDraw > 500) { lastDraw = performance.now(); renderTimelines(); }
 }
 v.addEventListener("timeupdate", tick);
@@ -329,12 +435,12 @@ document.querySelectorAll("[data-jump]").forEach(b => b.addEventListener("click"
 $("prevEv").onclick = () => {
   const p = now() || Date.now();
   const e = visible().filter(e => e.preroll < p - 3000).pop();
-  if (e) play(e.preroll); else status.textContent = "No earlier event this day";
+  if (e) { selected = e.id; play(e.preroll); } else status.textContent = "No earlier event this day";
 };
 $("nextEv").onclick = () => {
   const p = now() || dayStart;
   const e = visible().find(e => e.preroll > p + 1000);
-  if (e) play(e.preroll); else status.textContent = "No later event this day";
+  if (e) { selected = e.id; play(e.preroll); } else status.textContent = "No later event this day";
 };
 $("go").onclick = () => play(new Date($("when").value).getTime());
 $("day").onchange = () => { const [y, m, d] = $("day").value.split("-").map(Number); loadDay(new Date(y, m - 1, d).getTime()); };
@@ -347,6 +453,9 @@ addEventListener("resize", renderTimelines);
 setInterval(() => { if (dayStart === midnight(Date.now())) loadDay(dayStart); }, 60e3);
 
 (async () => {
+  me = await (await fetch("api/me")).json();
+  $("who").textContent = me.canWrite ? me.name : `${me.name} (view only)`;
+  $("mark").hidden = !me.canWrite;
   const cams = await (await fetch("api/cameras")).json();
   for (const c of cams) $("cam").add(new Option(c, c));
   const [c, t] = location.hash.slice(1).split("/");

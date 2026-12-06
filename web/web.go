@@ -14,9 +14,18 @@
 //	                                  503 if the camera is not recording
 //	GET /download?cam=&from=&to=      a regular MP4 file (index first, Content-Length), at most MaxDownload
 //	GET /thumb?cam=&t=                JPEG of the keyframe at or before t (needs ffmpeg; cached)
+//	GET /api/me                       {"login", "name", "canWrite"}: who the server thinks is asking
+//	POST /api/hide {"cam", "id"}      hide an event (a tombstone; nothing is deleted)
+//	POST /api/restore {"cam", "id"}   bring a hidden event back
+//	POST /api/bookmark {"cam", "t", "note"}  mark an instant; returns the new event
+//
+// /api/day?...&hidden=1 also lists hidden events, flagged "hidden". Writes
+// must be JSON; each one is appended to the audit log with who made it.
 //
 // It has no login of its own: listen on localhost and reach it through
-// something that does (tailscale serve, an SSH tunnel).
+// something that does (tailscale serve, an SSH tunnel). Who is asking comes
+// from the Tailscale-User-Login header tailscale serve adds; without it
+// the request came from this machine and counts as "local".
 package web
 
 import (
@@ -27,6 +36,7 @@ import (
 	"log"
 	"net/http"
 	"os"
+	"sort"
 	"strconv"
 	"time"
 
@@ -44,11 +54,18 @@ const MaxRange = 2 * time.Hour
 type Options struct {
 	// ThumbDir caches thumbnails; empty means render every request.
 	ThumbDir string
+	// AuditLog is the JSON-lines file of who hid, restored or bookmarked
+	// what; it also keeps bookmark notes. Empty: kept in memory only.
+	AuditLog string
+	// Writers are the Tailscale logins (or "local") allowed to change
+	// anything; empty means everyone who can reach the server.
+	Writers []string
 }
 
 // Handler serves the API, the video and the page.
 func Handler(store tsv.Store, opts Options) http.Handler {
-	s := &server{store: store, thumbDir: opts.ThumbDir, thumbSem: make(chan struct{}, 2)}
+	s := &server{store: store, thumbDir: opts.ThumbDir, thumbSem: make(chan struct{}, 2),
+		audit: openAudit(opts.AuditLog), writers: opts.Writers}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/cameras", s.cameras)
 	mux.HandleFunc("GET /api/at", s.at)
@@ -57,6 +74,10 @@ func Handler(store tsv.Store, opts Options) http.Handler {
 	mux.HandleFunc("GET /live", s.live)
 	mux.HandleFunc("GET /download", s.download)
 	mux.HandleFunc("GET /thumb", s.thumb)
+	mux.HandleFunc("GET /api/me", s.me)
+	mux.HandleFunc("POST /api/hide", s.hide)
+	mux.HandleFunc("POST /api/restore", s.restore)
+	mux.HandleFunc("POST /api/bookmark", s.bookmarkHandler)
 	sub, _ := fs.Sub(static, "static")
 	mux.Handle("GET /", http.FileServerFS(sub))
 	return mux
@@ -66,6 +87,8 @@ type server struct {
 	store    tsv.Store
 	thumbDir string
 	thumbSem chan struct{} // ffmpeg processes at once
+	audit    *audit
+	writers  []string
 }
 
 func writeJSON(w http.ResponseWriter, v any) {
@@ -214,6 +237,7 @@ const MaxDay = 7 * 24 * time.Hour
 
 // Event is one event as the API returns it.
 type Event struct {
+	ID         string  `json:"id"` // for hide and restore
 	Kind       string  `json:"kind"`
 	Start      int64   `json:"start"`
 	End        int64   `json:"end"`
@@ -221,6 +245,32 @@ type Event struct {
 	Confidence float32 `json:"confidence"`
 	Ongoing    bool    `json:"ongoing,omitempty"`
 	Annotated  bool    `json:"annotated,omitempty"` // added after recording (detector or by hand)
+	Hidden     bool    `json:"hidden,omitempty"`
+	Note       string  `json:"note,omitempty"` // a bookmark's note
+	By         string  `json:"by,omitempty"`   // who bookmarked it
+	Last       *Change `json:"last,omitempty"` // the latest hide, restore or bookmark
+}
+
+// Change is who last changed an event, and when.
+type Change struct {
+	Action string `json:"action"`
+	Name   string `json:"name"`
+	Time   int64  `json:"time"` // ms
+}
+
+func (s *server) event(c tsv.Clip, hidden bool) Event {
+	e := Event{ID: clipID(c), Kind: c.Kind.String(), Start: ms(c.Start), End: ms(c.End), Preroll: ms(c.Start),
+		Confidence: c.Confidence, Ongoing: c.Ongoing, Annotated: c.Annotated, Hidden: hidden}
+	if len(c.Segments) > 0 {
+		// Rounded up: truncating would land just before the keyframe, and
+		// playing from there would start at the keyframe before it.
+		e.Preroll = ms(c.Segments[0].KeyTS + int64(time.Millisecond) - 1)
+	}
+	if last, bm, ok := s.audit.lookup(c.Camera, e.ID); ok {
+		e.Last = &Change{Action: last.Action, Name: last.Name, Time: last.Time.UnixMilli()}
+		e.Note, e.By = bm.Note, bm.Name
+	}
+	return e
 }
 
 func (s *server) day(w http.ResponseWriter, r *http.Request) {
@@ -253,19 +303,25 @@ func (s *server) day(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
+	var gone []tsv.Clip
+	if r.URL.Query().Get("hidden") == "1" {
+		if gone, _, err = s.store.Find(tsv.Query{Cameras: []string{cam}, From: from, To: to, Deleted: true}); err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+	}
 	cov := make([][2]int64, 0, len(spans))
 	for _, sp := range spans {
 		cov = append(cov, [2]int64{ms(sp.Start), ms(sp.End)})
 	}
-	evs := make([]Event, 0, len(clips))
+	evs := make([]Event, 0, len(clips)+len(gone))
 	for _, c := range clips {
-		e := Event{Kind: c.Kind.String(), Start: ms(c.Start), End: ms(c.End), Preroll: ms(c.Start),
-			Confidence: c.Confidence, Ongoing: c.Ongoing, Annotated: c.Annotated}
-		if len(c.Segments) > 0 {
-			e.Preroll = ms(c.Segments[0].KeyTS)
-		}
-		evs = append(evs, e)
+		evs = append(evs, s.event(c, false))
 	}
+	for _, c := range gone {
+		evs = append(evs, s.event(c, true))
+	}
+	sort.SliceStable(evs, func(i, j int) bool { return evs[i].Start < evs[j].Start })
 	writeJSON(w, map[string]any{"coverage": cov, "events": evs})
 }
 

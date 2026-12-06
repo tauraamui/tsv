@@ -87,7 +87,7 @@ See `format.go` for exact offsets.
 | `cmd/tsvd` | recorder daemon: RTSP → TSV, detector events, retention |
 | `cmd/tsvctl` | `query`, `at`, `export`, `live`, `serve`, `inspect`, `annotate`, `rm` |
 | `tsv/fmp4` | MP4 from H.264 access units, timed from the recorded timestamps, no re-encode: fragmented for streaming, or a regular file with the index first for downloads |
-| `tsv/web` | HTTP API and page behind `tsvctl serve`: a day's coverage and events, keyframe lookup, fMP4 video from any instant, and live video followed from the file being recorded; MP4 downloads (index first, exact length, no ffmpeg) and event thumbnails (ffmpeg, cached); the page has day and hour timelines, kind filters, an event list with thumbnails and downloads, and a live view |
+| `tsv/web` | HTTP API and page behind `tsvctl serve`: a day's coverage and events, keyframe lookup, fMP4 video from any instant, and live video followed from the file being recorded; MP4 downloads (index first, exact length, no ffmpeg) and event thumbnails (ffmpeg, cached); the page has day and hour timelines, kind filters, an event list with thumbnails and downloads, and a live view; hiding and restoring events and bookmarks with notes, each logged with the Tailscale login that made it |
 | `tsv/detect` | YOLOX output decoding, NMS, a frame-to-frame tracker and the rules that turn tracks into events (pure Go) |
 | `cmd/tsvdetect` | offline detector: decodes stored motion events (ffmpeg, VAAPI), runs YOLOX-s via ONNX Runtime, annotates people, vehicles and animals |
 
@@ -117,7 +117,7 @@ bin/tsvctl export -kind motion -today -clips 2,5-7 -o some.mp4   # pick by numbe
 bin/tsvctl live                                    # live picture in a window (mpv), e.g. while cleaning the lens
 bin/tsvctl live -stream sub -player ffplay         # lighter stream / other player
 # web front end on http://127.0.0.1:8484 (no login: reach it via tailscale serve or ssh -L)
-bin/tsvctl serve                                   # -addr 127.0.0.1:8484
+bin/tsvctl serve                                   # -addr 127.0.0.1:8484; -writers a@x,b@y limits who may hide and bookmark
 bin/tsvctl inspect $TSV_ROOT/cam1/2026-12-05/15.tsv
 
 # add events to footage already on disk
