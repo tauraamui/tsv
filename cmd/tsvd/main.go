@@ -253,7 +253,8 @@ func maintain(ctx context.Context, store tsv.Store, cam string, retain time.Dura
 			}
 			if err := os.Remove(f); err == nil {
 				log.Printf("retention: removed %s", f)
-				os.Remove(filepath.Dir(f)) // only succeeds once the day is empty
+				os.Remove(strings.TrimSuffix(f, ".tsv") + ".vec") // tsvdetect's search crops for it
+				os.Remove(filepath.Dir(f))                        // only succeeds once the day is empty
 			}
 		}
 	}

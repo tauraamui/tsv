@@ -14,10 +14,16 @@
 //	                                  503 if the camera is not recording
 //	GET /download?cam=&from=&to=      a regular MP4 file (index first, Content-Length), at most MaxDownload
 //	GET /thumb?cam=&t=                JPEG of the keyframe at or before t (needs ffmpeg; cached)
-//	GET /api/me                       {"login", "name", "canWrite"}: who the server thinks is asking
+//	GET /api/me                       {"login", "name", "canWrite", "search"}: who the server thinks
+//	                                  is asking, and whether it can search
 //	POST /api/hide {"cam", "id"}      hide an event (a tombstone; nothing is deleted)
 //	POST /api/restore {"cam", "id"}   bring a hidden event back
 //	POST /api/bookmark {"cam", "t", "note"}  mark an instant; returns the new event
+//	GET /api/search?q=[&cam=&from=&to=&kind=&limit=&hidden=]
+//	                                  {"results": [...], "searched": {"crops", "oldest", "newest"}}:
+//	                                  what the detector saw, best match to the description first,
+//	                                  one per event (see package search)
+//	GET /crop?cam=&t=&o=              a search result's JPEG
 //
 // /api/day?...&hidden=1 also lists hidden events, flagged "hidden". Writes
 // must be JSON; each one is appended to the audit log with who made it.
@@ -43,6 +49,7 @@ import (
 
 	"git.catkin.dev/tauraamui/tsv"
 	"git.catkin.dev/tauraamui/tsv/fmp4"
+	"git.catkin.dev/tauraamui/tsv/search"
 )
 
 //go:embed static
@@ -66,12 +73,15 @@ type Options struct {
 	// Writers are the Tailscale logins (or "local") allowed to change
 	// anything; empty means everyone who can reach the server.
 	Writers []string
+	// Search embeds descriptions for /api/search; nil turns search off.
+	Search Embedder
 }
 
 // Handler serves the API, the video and the page.
 func Handler(store tsv.Store, opts Options) http.Handler {
 	s := &server{store: store, thumbDir: opts.ThumbDir, thumbSem: make(chan struct{}, 2),
-		audit: openAudit(opts.AuditLog), writers: opts.Writers}
+		audit: openAudit(opts.AuditLog), writers: opts.Writers, embedder: opts.Search,
+		index: &search.Index{Store: store, Model: search.ModelMobileCLIPS2}}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/cameras", s.cameras)
 	mux.HandleFunc("GET /api/at", s.at)
@@ -84,6 +94,8 @@ func Handler(store tsv.Store, opts Options) http.Handler {
 	mux.HandleFunc("POST /api/hide", s.hide)
 	mux.HandleFunc("POST /api/restore", s.restore)
 	mux.HandleFunc("POST /api/bookmark", s.bookmarkHandler)
+	mux.HandleFunc("GET /api/search", s.searchHandler)
+	mux.HandleFunc("GET /crop", s.crop)
 	sub, _ := fs.Sub(static, "static")
 	mux.Handle("GET /", http.FileServerFS(sub))
 	return mux
@@ -95,6 +107,8 @@ type server struct {
 	thumbSem chan struct{} // ffmpeg processes at once
 	audit    *audit
 	writers  []string
+	embedder Embedder
+	index    *search.Index
 }
 
 func writeJSON(w http.ResponseWriter, v any) {

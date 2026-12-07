@@ -45,6 +45,7 @@ commands:
   annotate add events to footage already recorded (by hand or from a detector)
   rm       hide events from queries (reversible with -restore)
   inspect  dump a file's search region and chunks
+  search   find what the detector saw by description ("person in a pink top")
 
 run "tsvctl <command> -h" for flags`)
 	os.Exit(2)
@@ -72,6 +73,8 @@ func main() {
 		err = cmdRm(os.Args[2:])
 	case "inspect":
 		err = cmdInspect(os.Args[2:])
+	case "search":
+		err = cmdSearch(os.Args[2:])
 	default:
 		usage()
 	}

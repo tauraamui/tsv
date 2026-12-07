@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"git.catkin.dev/tauraamui/tsv"
+	"git.catkin.dev/tauraamui/tsv/clip"
 	"git.catkin.dev/tauraamui/tsv/web"
 )
 
@@ -23,6 +24,8 @@ func cmdServe(args []string) error {
 	thumbs := fs.String("thumbs", defaultThumbDir(), "thumbnail cache directory (empty: no cache)")
 	auditLog := fs.String("audit", defaultAuditLog(), "log of who hid, restored or bookmarked events (JSON lines)")
 	writers := fs.String("writers", "", "comma-separated Tailscale logins (or local) allowed to hide and bookmark; empty: everyone")
+	clipDir := fs.String("clip", defaultClipDir(), "MobileCLIP model directory for search by description (empty: no search)")
+	ortLib := fs.String("ort", "/usr/lib/libonnxruntime.so", "ONNX Runtime shared library")
 	fs.Parse(args)
 	if fs.NArg() > 0 {
 		return fmt.Errorf("unexpected argument %q", fs.Arg(0))
@@ -40,9 +43,14 @@ func cmdServe(args []string) error {
 			}
 		}()
 	}
+	opts := web.Options{ThumbDir: *thumbs, AuditLog: *auditLog, Writers: splitList(*writers)}
+	if *clipDir != "" && clip.Available(*clipDir, "text_model.onnx") {
+		opts.Search = &lazyText{dir: *clipDir, lib: *ortLib}
+	} else if *clipDir != "" {
+		fmt.Fprintf(os.Stderr, "no search model in %s: search is off\n", *clipDir)
+	}
 	srv := &http.Server{
-		Handler: web.Handler(tsv.Store{Root: *root}, web.Options{
-			ThumbDir: *thumbs, AuditLog: *auditLog, Writers: splitList(*writers)}),
+		Handler:           web.Handler(tsv.Store{Root: *root}, opts),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 	return srv.Serve(ln)

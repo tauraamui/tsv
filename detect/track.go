@@ -41,6 +41,52 @@ type Track struct {
 	startX      float32
 	startY      float32
 	maxMove     float32
+	seen        []Sighting
+}
+
+// Sighting is one frame in which a track was seen.
+type Sighting struct {
+	TS  int64
+	Box Box
+}
+
+// Picks returns up to n of the track's sightings that show the object
+// best (confident, large, not cut off by the frame edge), at least a
+// spread of the track's length apart, in time order. They are the frames
+// worth cropping to describe it.
+func (t *Track) Picks(n int) []Sighting {
+	if n <= 0 || len(t.seen) == 0 {
+		return nil
+	}
+	quality := func(s Sighting) float64 {
+		b := s.Box
+		q := float64(b.Score) * math.Sqrt(float64(b.area()))
+		if b.X1 < 0.01 || b.Y1 < 0.01 || b.X2 > 0.99 || b.Y2 > 0.99 {
+			q *= 0.7
+		}
+		return q
+	}
+	order := append([]Sighting(nil), t.seen...)
+	sort.SliceStable(order, func(i, j int) bool { return quality(order[i]) > quality(order[j]) })
+	gap := max(int64(time.Second), (t.Last-t.First)/int64(2*n))
+	var out []Sighting
+	for _, s := range order {
+		if len(out) == n {
+			break
+		}
+		near := false
+		for _, o := range out {
+			if d := s.TS - o.TS; d < gap && d > -gap {
+				near = true
+				break
+			}
+		}
+		if !near {
+			out = append(out, s)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].TS < out[j].TS })
+	return out
 }
 
 // Moved is how far the track's centre got from where it started, at most,
@@ -96,6 +142,7 @@ func (t *Tracker) Update(ts int64, boxes []Box) {
 		tr.box, tr.Last = b, ts
 		tr.Hits++
 		tr.Best = max(tr.Best, b.Score)
+		tr.seen = append(tr.seen, Sighting{ts, b})
 		d := float32(math.Hypot(float64(b.cx()-tr.startX), float64(b.cy()-tr.startY)) / math.Sqrt2)
 		tr.maxMove = max(tr.maxMove, d)
 	}
@@ -104,7 +151,7 @@ func (t *Tracker) Update(ts int64, boxes []Box) {
 			continue
 		}
 		t.live = append(t.live, &Track{Kind: KindOf(b.Class), First: ts, Last: ts, Hits: 1,
-			Best: b.Score, box: b, startX: b.cx(), startY: b.cy()})
+			Best: b.Score, box: b, startX: b.cx(), startY: b.cy(), seen: []Sighting{{ts, b}}})
 	}
 }
 

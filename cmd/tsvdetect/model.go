@@ -16,11 +16,8 @@ type model struct {
 	sess          *ort.AdvancedSession
 }
 
-func loadModel(lib, path string, threads int) (*model, error) {
-	ort.SetSharedLibraryPath(lib)
-	if err := ort.InitializeEnvironment(); err != nil {
-		return nil, fmt.Errorf("onnxruntime (%s): %w", lib, err)
-	}
+// loadModel opens the model; ONNX Runtime must be initialised (clip.Init).
+func loadModel(path string, threads int) (*model, error) {
 	ins, outs, err := ort.GetInputOutputInfo(path)
 	if err != nil {
 		return nil, err

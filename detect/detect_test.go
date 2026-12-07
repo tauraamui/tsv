@@ -106,3 +106,28 @@ func TestLetterbox(t *testing.T) {
 		t.Errorf("letterbox %v", dst)
 	}
 }
+
+func TestPicks(t *testing.T) {
+	tr := NewTracker(DefaultParams())
+	sec := int64(time.Second)
+	// One person walking towards the camera for 10 s: the box grows.
+	for i := int64(0); i <= 50; i++ {
+		s := float32(i) / 200
+		tr.Update(i*sec/5, []Box{{X1: 0.4 - s/2, Y1: 0.3 - s, X2: 0.5 + s/2, Y2: 0.5 + s, Class: 0, Score: 0.8}})
+	}
+	tracks := tr.Finish()
+	if len(tracks) != 1 {
+		t.Fatalf("%d tracks", len(tracks))
+	}
+	p := tracks[0].Picks(3)
+	if len(p) != 3 {
+		t.Fatalf("picks %+v", p)
+	}
+	// The biggest view wins; the others keep their distance from it.
+	if p[2].TS != 10*sec || p[1].TS > p[2].TS-sec || p[0].TS > p[1].TS-sec {
+		t.Errorf("picks at %d %d %d", p[0].TS, p[1].TS, p[2].TS)
+	}
+	if tracks[0].Picks(0) != nil {
+		t.Error("Picks(0)")
+	}
+}

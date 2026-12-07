@@ -4,6 +4,11 @@
 // same hour files. Footage is never touched; a stopped detector just has a
 // backlog, and a new detector version can re-run over the archive.
 //
+// With a MobileCLIP model installed (-clip) it also crops the best few
+// frames of every object it keeps and stores their embeddings beside the
+// footage, so the web front end can search by description (see package
+// search).
+//
 //	tsvdetect -since 24h                 # analyse once, then exit
 //	tsvdetect -follow                    # keep up with new events
 //	tsvdetect -since 6h -dry-run -v      # show decisions without writing
@@ -28,17 +33,27 @@ import (
 	"time"
 
 	"git.catkin.dev/tauraamui/tsv"
+	"git.catkin.dev/tauraamui/tsv/clip"
 	"git.catkin.dev/tauraamui/tsv/detect"
 )
 
 // version is stored in each analysed motion event. Bump it when the model
-// or the rules change enough that old results should be redone.
-const version = 1
+// or the rules change enough that old results should be redone. Version 2
+// added the search embeddings, version 3 crops them tight to the object
+// (2's square crops were mostly background); without them an event is
+// marked version 1, so a later run with the model installed goes back for
+// them. Events from version 1 on are never detected again, only cropped.
+const (
+	version       = 3
+	versionNoClip = 1
+)
 
 type config struct {
 	store     tsv.Store
 	cams      []string
 	m         *model
+	clip      *clip.ImageModel // nil: no search embeddings
+	crops     int              // per object
 	p         detect.Params
 	fps       float64
 	conf      float32
@@ -48,6 +63,8 @@ type config struct {
 	dryRun    bool
 	verbose   bool
 	reanalyse bool
+	nativeW   int // the stream's size, from the last probe
+	nativeH   int
 	failed    map[string]int // reel -> failures, so one bad stretch cannot stall the rest
 }
 
@@ -72,16 +89,32 @@ func main() {
 	dry := flag.Bool("dry-run", false, "print findings, write nothing")
 	verbose := flag.Bool("v", false, "show every track and why it was kept or dropped")
 	re := flag.Bool("reanalyse", false, "redo events already analysed by this version")
+	clipDir := flag.String("clip", filepath.Join(home, ".local/share/tsvdetect/mobileclip_s2"), "MobileCLIP model directory for search (empty: none)")
+	crops := flag.Int("crops", 3, "frames per object to embed for search")
 	flag.Parse()
 
-	m, err := loadModel(*lib, *modelPath, *threads)
+	if err := clip.Init(*lib); err != nil {
+		log.Fatal(err)
+	}
+	m, err := loadModel(*modelPath, *threads)
 	if err != nil {
 		log.Fatal(err)
 	}
 	defer m.close()
+	var cm *clip.ImageModel
+	switch {
+	case *clipDir == "" || *crops <= 0:
+	case !clip.Available(*clipDir, "vision_model.onnx"):
+		log.Printf("no search model in %s: detecting only", *clipDir)
+	default:
+		if cm, err = clip.LoadImage(*clipDir, *threads); err != nil {
+			log.Fatal(err)
+		}
+		defer cm.Close()
+	}
 	p := detect.DefaultParams()
 	p.MinScore = float32(*minScore)
-	c := &config{store: tsv.Store{Root: *root}, m: m, p: p, fps: *fps, conf: float32(*conf),
+	c := &config{store: tsv.Store{Root: *root}, m: m, clip: cm, crops: *crops, p: p, fps: *fps, conf: float32(*conf),
 		width: min(*width, m.size), hwaccel: *hw, preroll: 3 * time.Second, dryRun: *dry, verbose: *verbose, reanalyse: *re,
 		failed: map[string]int{}}
 	if *cam != "" {
@@ -126,7 +159,7 @@ func (c *config) pass(ctx context.Context, from int64) (int, error) {
 	}
 	var todo []tsv.Clip
 	for _, cl := range clips {
-		if cl.Ongoing || cl.Annotated || (cl.Analysed >= version && !c.reanalyse) {
+		if cl.Ongoing || cl.Annotated || (cl.Analysed >= c.version() && !c.reanalyse) {
 			continue
 		}
 		todo = append(todo, cl)
@@ -156,9 +189,24 @@ func (c *config) pass(ctx context.Context, from int64) (int, error) {
 	return n, errors.Join(errs...)
 }
 
+func (c *config) version() uint32 {
+	if c.clip == nil {
+		return versionNoClip
+	}
+	return version
+}
+
 func (c *config) reel(r tsv.Reel) error {
+	// Already detected by an earlier version, only the search crops are
+	// missing: write no events. Detecting again would not quite repeat
+	// itself (a backlog merges into longer reels, and the tracker sees
+	// more), leaving near-duplicate events.
+	embedOnly := c.clip != nil && !c.reanalyse
+	for _, cl := range r.Clips {
+		embedOnly = embedOnly && cl.Analysed >= versionNoClip
+	}
 	began := time.Now()
-	tr, frames, err := c.analyse(r)
+	tr, frames, stamps, err := c.analyse(r)
 	if err != nil {
 		return err
 	}
@@ -183,6 +231,9 @@ func (c *config) reel(r tsv.Reel) error {
 	if len(ivs) == 0 {
 		log.Printf("%s: nothing (%d frames in %v)", label, frames, took.Round(time.Millisecond))
 	}
+	if embedOnly {
+		ivs = nil
+	}
 	for _, iv := range ivs {
 		what := "annotated"
 		if c.dryRun {
@@ -200,8 +251,23 @@ func (c *config) reel(r tsv.Reel) error {
 	if c.dryRun {
 		return nil
 	}
+	if c.clip != nil {
+		events, _, err := c.store.Find(tsv.Query{Cameras: []string{r.Camera}, From: r.From, To: r.To})
+		if err != nil {
+			return err
+		}
+		crops := c.plan(tracks, events, stamps)
+		t := time.Now()
+		n, err := c.embed(r, crops, c.nativeW, c.nativeH)
+		if err != nil {
+			return fmt.Errorf("search crops: %w", err)
+		}
+		if n > 0 {
+			log.Printf("%s: %s", label, clipTook(n, time.Since(t)))
+		}
+	}
 	for _, cl := range r.Clips {
-		if err := c.store.SetAnalysed(cl, version); err != nil {
+		if err := c.store.SetAnalysed(cl, c.version()); err != nil {
 			return err
 		}
 	}
@@ -210,10 +276,11 @@ func (c *config) reel(r tsv.Reel) error {
 
 // analyse decodes a reel's stored footage with ffmpeg (frames scaled to
 // the analysis size, one out per frame in) and feeds the tracker at c.fps.
-func (c *config) analyse(r tsv.Reel) (*detect.Tracker, int, error) {
+// It also returns the time of every frame decoded, in order.
+func (c *config) analyse(r tsv.Reel) (*detect.Tracker, int, []int64, error) {
 	w, h, err := c.frameSize(r)
 	if err != nil {
-		return nil, 0, err
+		return nil, 0, nil, err
 	}
 	args := []string{"-hide_banner", "-v", "error"}
 	vf := fmt.Sprintf("scale=%d:%d", w, h)
@@ -226,16 +293,16 @@ func (c *config) analyse(r tsv.Reel) (*detect.Tracker, int, error) {
 	cmd := exec.Command("ffmpeg", args...)
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
-		return nil, 0, err
+		return nil, 0, nil, err
 	}
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
-		return nil, 0, err
+		return nil, 0, nil, err
 	}
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	if err := cmd.Start(); err != nil {
-		return nil, 0, err
+		return nil, 0, nil, err
 	}
 	// Timestamps of the records sent, in order; decoded frame i is record i.
 	stamps := make(chan int64, 1<<16)
@@ -251,6 +318,7 @@ func (c *config) analyse(r tsv.Reel) (*detect.Tracker, int, error) {
 	frame := make([]byte, w*h*3)
 	step := int64(float64(time.Second) / c.fps)
 	var next int64
+	var all []int64
 	analysed := 0
 	br := bufio.NewReaderSize(stdout, len(frame))
 	for {
@@ -260,12 +328,13 @@ func (c *config) analyse(r tsv.Reel) (*detect.Tracker, int, error) {
 			}
 			cmd.Process.Kill()
 			cmd.Wait()
-			return nil, 0, err
+			return nil, 0, nil, err
 		}
 		ts, ok := <-stamps
 		if !ok {
 			break
 		}
+		all = append(all, ts)
 		if ts < next {
 			continue
 		}
@@ -274,24 +343,25 @@ func (c *config) analyse(r tsv.Reel) (*detect.Tracker, int, error) {
 		if err != nil {
 			cmd.Process.Kill()
 			cmd.Wait()
-			return nil, 0, err
+			return nil, 0, nil, err
 		}
 		tr.Update(ts, boxes)
 		analysed++
 	}
 	if err := cmd.Wait(); err != nil {
-		return nil, 0, fmt.Errorf("ffmpeg: %v: %s", err, bytes.TrimSpace(stderr.Bytes()))
+		return nil, 0, nil, fmt.Errorf("ffmpeg: %v: %s", err, bytes.TrimSpace(stderr.Bytes()))
 	}
 	if err := <-feedErr; err != nil {
-		return nil, 0, err
+		return nil, 0, nil, err
 	}
-	return tr, analysed, nil
+	return tr, analysed, all, nil
 }
 
 var sizeRE = regexp.MustCompile(`(\d+)x(\d+)`)
 
 // frameSize probes the stream's resolution from its first keyframe and
 // returns the analysis size: c.width wide (or tall), aspect kept, even.
+// The full size is kept in c.nativeW and c.nativeH for the search crops.
 func (c *config) frameSize(r tsv.Reel) (int, int, error) {
 	var buf bytes.Buffer
 	err := c.store.ExportRange(r.Camera, r.From, r.From, &buf, nil)
@@ -311,6 +381,7 @@ func (c *config) frameSize(r tsv.Reel) (int, int, error) {
 	}
 	sw, _ := strconv.Atoi(m[1])
 	sh, _ := strconv.Atoi(m[2])
+	c.nativeW, c.nativeH = sw, sh
 	even := func(v float64) int { return int(v/2) * 2 }
 	if sw >= sh {
 		return c.width, even(float64(c.width) * float64(sh) / float64(sw)), nil

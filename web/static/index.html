@@ -76,6 +76,16 @@
   #markNote { flex: 1; max-width: 26rem; }
   .toast { position: fixed; left: 50%; bottom: 1rem; transform: translateX(-50%); background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: .45rem .8rem; display: none; gap: .7rem; align-items: center; box-shadow: 0 4px 16px rgba(0,0,0,.5); z-index: 10; }
   .toast.show { display: flex; }
+  #searchForm { display: flex; gap: .3rem; padding: .5rem .6rem; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+  #searchForm[hidden] { display: none; }
+  #q { flex: 1 1 10rem; min-width: 0; }
+  #searchForm select { padding: .3rem .3rem; }
+  .searching #filters, .searching .listopts, .searching #events { display: none; }
+  #results { display: none; }
+  .searching #results { display: block; }
+  .results-head { display: flex; justify-content: space-between; align-items: center; padding: .3rem .6rem; color: var(--dim); font-size: 12px; border-bottom: 1px solid var(--line); }
+  .results-head button { font-size: 12px; padding: 0 .4rem; }
+  #results .events .thumb { aspect-ratio: 1; }
   .badge { font-size: 11px; color: var(--dim); border: 1px solid var(--line); border-radius: 4px; padding: 0 .25rem; margin-left: .3rem; }
 </style>
 </head>
@@ -124,6 +134,20 @@
     </div>
   </section>
   <aside>
+    <form id="searchForm" autocomplete="off" hidden>
+      <input id="q" type="search" maxlength="200" placeholder="Search, e.g. person in a pink top" aria-label="Describe what to find">
+      <select id="qRange" aria-label="How far back">
+        <option value="1">24 h</option><option value="7" selected>7 days</option><option value="30">30 days</option><option value="0">All</option>
+      </select>
+      <select id="qKind" aria-label="Kind">
+        <option value="">Any</option><option value="person">People</option><option value="vehicle">Vehicles</option><option value="animal">Animals</option>
+      </select>
+      <button type="submit">Find</button>
+    </form>
+    <div id="results">
+      <div class="results-head"><span id="resultsText"></span><button type="button" id="closeSearch">✕ Back to the day</button></div>
+      <ul class="events" id="resultList"></ul>
+    </div>
     <div class="filters" id="filters"></div>
     <div class="listopts"><label><input type="checkbox" id="showHidden"> Show hidden</label><span id="who"></span></div>
     <ul class="events" id="events"></ul>
@@ -288,6 +312,51 @@ async function setHidden(e, hide) {
   await loadDay(dayStart);
   toast(`${hide ? "Hidden" : "Restored"}: ${kindName(e.kind)} at ${hhmmss(e.start)}`, () => setHidden(e, !hide));
 }
+
+// Search by description: the detector's crops, best match first, one per
+// event. The day list comes back with "Back to the day".
+const longDate = ms => new Date(ms).toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short" });
+$("searchForm").onsubmit = async ev => {
+  ev.preventDefault();
+  const q = $("q").value.trim();
+  if (!q) return;
+  const days = Number($("qRange").value);
+  let url = `api/search?q=${encodeURIComponent(q)}&limit=40`;
+  if (days) url += `&from=${Date.now() - days * 24 * HOUR}`;
+  if ($("qKind").value) url += `&kind=${$("qKind").value}`;
+  if ($("showHidden").checked) url += "&hidden=1";
+  document.querySelector("aside").classList.add("searching");
+  const ul = $("resultList"); ul.replaceChildren();
+  $("resultsText").textContent = "Searching…";
+  let res;
+  try {
+    const r = await fetch(url);
+    if (!r.ok) throw new Error((await r.text()).trim());
+    var body = await r.json(); res = body.results;
+  } catch (err) { $("resultsText").textContent = "Search failed: " + err.message; return; }
+  const sc = body.searched;
+  const span = sc.crops ? ` · ${sc.crops} sightings, ${longDate(sc.oldest)} ${hhmmss(sc.oldest).slice(0, 5)} – ${longDate(sc.newest)} ${hhmmss(sc.newest).slice(0, 5)}` : " · nothing indexed in that range yet";
+  $("resultsText").textContent = (res.length ? `Best matches for “${q}”` : `Nothing found for “${q}”`) + span;
+  for (const x of res) {
+    const e = x.event;
+    const li = document.createElement("li");
+    if (e && e.hidden) li.className = "gone";
+    li.innerHTML = `<span class="thumb"><img loading="lazy" alt="" src="${esc(x.crop)}" onerror="this.remove()"><span class="dot" style="background:${kindColor(x.kind)}"></span></span>
+      <span class="what"><span>${kindName(x.kind)}${e && e.hidden ? '<span class="badge">hidden</span>' : ""}</span>
+        <span class="when">${longDate(x.t)} ${hhmmss(x.t)}</span>
+        ${e && e.note ? `<span class="note">${esc(e.note)}</span>` : ""}</span>
+      <span class="meta">${e ? `<span>${dur(e.end - e.start)}</span>` : ""}${cams().length > 1 ? `<span>${esc(x.cam)}</span>` : ""}</span>`;
+    li.onclick = () => {
+      for (const o of ul.children) o.classList.toggle("current", o === li);
+      if (cam() !== x.cam) $("cam").value = x.cam;
+      selected = e ? e.id : "";
+      play(e ? e.preroll : x.t - 3000);
+    };
+    ul.append(li);
+  }
+};
+$("closeSearch").onclick = () => { document.querySelector("aside").classList.remove("searching"); $("q").value = ""; };
+const cams = () => [...$("cam").options].map(o => o.value);
 
 // Bookmark the instant on screen (in live view: now), with an optional note.
 $("mark").onclick = () => {
@@ -482,6 +551,7 @@ if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catc
   }
   $("who").textContent = me.canWrite ? me.name : `${me.name} (view only)`;
   $("mark").hidden = !me.canWrite;
+  $("searchForm").hidden = !me.search;
   const cams = await (await fetch("api/cameras")).json();
   for (const c of cams) $("cam").add(new Option(c, c));
   let [c, t] = location.hash.slice(1).split("/");

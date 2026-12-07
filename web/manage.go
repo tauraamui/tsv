@@ -170,6 +170,7 @@ type User struct {
 	Login    string `json:"login"`
 	Name     string `json:"name"`
 	CanWrite bool   `json:"canWrite"`
+	Search   bool   `json:"search"` // the server can search by description
 }
 
 func (s *server) user(r *http.Request) User {
@@ -181,6 +182,7 @@ func (s *server) user(r *http.Request) User {
 		u.Name = u.Login
 	}
 	u.CanWrite = len(s.writers) == 0 || slices.Contains(s.writers, u.Login)
+	u.Search = s.embedder != nil
 	return u
 }
 

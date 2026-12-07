@@ -85,15 +85,19 @@ See `format.go` for exact offsets.
 | `tsv/rtsp` | dependency-free RTSP client: Digest/Basic auth, TCP-interleaved RTP, H.264 FU-A/STAP-A depacketiser |
 | `tsv/reolink` | polls the camera's own motion/AI detectors (`GetMdState`, `GetAiState`) for events |
 | `cmd/tsvd` | recorder daemon: RTSP → TSV, detector events, retention |
-| `cmd/tsvctl` | `query`, `at`, `export`, `live`, `serve`, `inspect`, `annotate`, `rm` |
+| `cmd/tsvctl` | `query`, `at`, `export`, `live`, `serve`, `inspect`, `annotate`, `rm`, `search` |
 | `tsv/fmp4` | MP4 from H.264 access units, timed from the recorded timestamps, no re-encode: fragmented for streaming, or a regular file with the index first for downloads |
-| `tsv/web` | HTTP API and page behind `tsvctl serve`: a day's coverage and events, keyframe lookup, fMP4 video from any instant, and live video followed from the file being recorded; MP4 downloads (index first, exact length, no ffmpeg) and event thumbnails (ffmpeg, cached); the page has day and hour timelines, kind filters, an event list with thumbnails and downloads, and a live view; hiding and restoring events and bookmarks with notes, each logged with the Tailscale login that made it; installable as a phone app (PWA) |
+| `tsv/web` | HTTP API and page behind `tsvctl serve`: a day's coverage and events, keyframe lookup, fMP4 video from any instant, and live video followed from the file being recorded; MP4 downloads (index first, exact length, no ffmpeg) and event thumbnails (ffmpeg, cached); the page has day and hour timelines, kind filters, an event list with thumbnails and downloads, and a live view; hiding and restoring events and bookmarks with notes, each logged with the Tailscale login that made it; installable as a phone app (PWA); search by description |
 | `tsv/detect` | YOLOX output decoding, NMS, a frame-to-frame tracker and the rules that turn tracks into events (pure Go) |
-| `cmd/tsvdetect` | offline detector: decodes stored motion events (ffmpeg, VAAPI), runs YOLOX-s via ONNX Runtime, annotates people, vehicles and animals |
+| `cmd/tsvdetect` | offline detector: decodes stored motion events (ffmpeg, VAAPI), runs YOLOX-s via ONNX Runtime, annotates people, vehicles and animals, and embeds crops of them for search |
+| `tsv/search` | the search sidecars (`<HH>.vec` beside each hour file: vector + JPEG crop per record, append-only, CRC'd) and ranking (pure Go) |
+| `tsv/clip` | MobileCLIP-S2 image and text models via ONNX Runtime, CLIP's BPE tokenizer, crop preparation |
 
-The format, recorder and `tsvctl` use no cgo and no third-party modules.
-Only `tsvdetect` does: `github.com/yalue/onnxruntime_go` (pinned to v1.37.0,
-the release matching Arch's `onnxruntime-cpu` 1.29) and ffmpeg at run time.
+The format and recorder use no cgo and no third-party modules. `tsvdetect`
+and `tsvctl` use `github.com/yalue/onnxruntime_go` (pinned to v1.37.0, the
+release matching Arch's `onnxruntime-cpu` 1.29), which needs cgo; `tsvctl`
+only loads ONNX Runtime on the first search. ffmpeg is needed at run time
+for detection, exports and thumbnails.
 
 ## Usage
 
@@ -176,6 +180,35 @@ tsvdetect -root /srv/cctv/tsv -since 24h              # annotate for real
 priority: nice 15, idle I/O, at most two cores. A reel that fails three times
 is skipped until the next restart; on SIGTERM it finishes the current reel.
 
+## Search by description
+
+With a MobileCLIP-S2 model installed, `tsvdetect` also crops the best three
+frames of every object it keeps (confident, large, not cut by the frame
+edge, spread over the track), cut tight to the object from the
+full-resolution frame and padded square with grey,
+and stores each crop's 512-number embedding with a small JPEG in a sidecar
+beside the hour file (`2026-12-06/12.vec`; retention deletes it with the
+footage). A description goes through the same model's text side, prefixed
+"a photo of", and the closest crops win, one per event. Nothing is
+labelled in advance, so any wording works: "person wearing a pink top",
+"white van", "someone with a dog". It is a ranking, not a yes/no; colours
+mean nothing on night (infrared) footage, and distant people match less
+well. On the Ryzen 5 7640HS a crop costs about 100 ms on two threads.
+
+```sh
+# model: Xenova/mobileclip_s2 on Hugging Face (Apple sample-code licence):
+#   onnx/vision_model.onnx, onnx/text_model.onnx, tokenizer.json
+#   into ~/.local/share/tsvdetect/mobileclip_s2/
+tsvctl search -last 7d -n 10 -out /tmp/hits "person wearing a pink top"
+```
+
+Detector version 3 means "events and search crops" (version 2 cut square
+crops around the object, mostly background). Footage analysed by an older
+version gets only the crops (no events are written again: re-detecting a
+backlog merges events into longer reels and would leave near-duplicates).
+The web page shows a search box when `tsvctl serve` finds the model; the
+text model (about 250 MB) loads on the first search.
+
 ## Not done yet
 
 - Removed events still set their kind bit in the summary and chunk masks.
@@ -184,5 +217,6 @@ is skipped until the next restart; on SIGTERM it finishes the current reel.
 - H.265 depacketising; audio track (AAC is ignored).
 - Own MP4 muxer (export writes Annex-B and remuxes with ffmpeg; each reel gets its own averaged frame rate, since the camera drops to ~12 fps at night).
 - Live detection from the sub stream; today live events come from the camera, detected ones a few seconds after the motion ends.
+- Search: a whole-frame embedding per event for scene queries ("van parked on the drive"); captions from a small vision-language model.
 - Use the XDNA NPU or the iGPU for inference (CPU today, ~70 ms a frame with 4 threads).
 - Multi-camera daemon config; a cross-file event cache for very long ranges.
