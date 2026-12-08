@@ -14,7 +14,7 @@ StartLimitIntervalSec=0
 [Service]
 # Wait for the CCTV drive instead of recording onto the root filesystem.
 ExecStartPre=/usr/bin/mountpoint -q /srv/cctv
-ExecStart=%h/go/bin/tsvd -root /srv/cctv/tsv -cam %i -retain 72h
+ExecStart=%h/go/bin/tsvd -root /srv/cctv/tsv -cam %i -retain 288h
 Restart=always
 RestartSec=10
 IOSchedulingClass=best-effort
