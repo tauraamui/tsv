@@ -8,7 +8,9 @@
 //	GET /api/at?cam=&t=               {"keyframe": ms}: where playback of t starts
 //	GET /api/at?cam=&t=&after=1       {"keyframe": ms, "t": ms}: the first frame recorded after t
 //	                                  (within a day), and where playback of it starts; 404 if none
-//	GET /api/day?cam=&from=&to=       {"coverage": [[start, end], ...], "events": [...]}
+//	GET /api/day?cam=&from=&to=       {"coverage": [[start, end], ...], "events": [...], "night": [[start, end], ...]}
+//	                                  (night: when the camera was in night vision, see package night;
+//	                                  "nightNow": the last span is still going on)
 //	                                  (the caller picks the bounds, so "a day" is in its own time zone)
 //	GET /video?cam=&from=[&to=]       fMP4 from the keyframe at or before from (X-TSV-Start: its ms);
 //	                                  play time is recorded time, pauses of up to fmp4.DefaultMaxGap
@@ -78,6 +80,7 @@ import (
 
 	"git.catkin.dev/tauraamui/tsv"
 	"git.catkin.dev/tauraamui/tsv/fmp4"
+	"git.catkin.dev/tauraamui/tsv/night"
 	"git.catkin.dev/tauraamui/tsv/search"
 )
 
@@ -424,7 +427,17 @@ func (s *server) day(w http.ResponseWriter, r *http.Request) {
 		evs = append(evs, e)
 	}
 	sort.SliceStable(evs, func(i, j int) bool { return evs[i].Start < evs[j].Start })
-	writeJSON(w, map[string]any{"coverage": cov, "events": evs})
+	nl, err := night.Load(s.store, cam)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	nights := nl.Between(ms(from), ms(to))
+	if n := len(nights); n > 0 && nl.Night && nights[n-1][1] == nl.Checked {
+		nights[n-1][1] = min(time.Now().UnixMilli(), ms(to)) // still dark
+	}
+	nightNow := nl.Night && len(nights) > 0 && nights[len(nights)-1][1] >= min(time.Now().UnixMilli(), ms(to))
+	writeJSON(w, map[string]any{"coverage": cov, "events": evs, "night": nights, "nightNow": nightNow})
 }
 
 // LiveIdle is how long /live waits for a frame before giving up.

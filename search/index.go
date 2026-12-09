@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"git.catkin.dev/tauraamui/tsv"
+	"git.catkin.dev/tauraamui/tsv/night"
 	"git.catkin.dev/tauraamui/tsv/zone"
 )
 
@@ -62,14 +63,17 @@ const (
 // was recorded).
 type Filter func(camera string, crop Record, path []zone.Sample) Verdict
 
+// ZonesAt gives the zones in force on a camera at ts (Unix ns): those drawn
+// for its view then, less night-only ones by day (see zone.History.ActiveAt).
+type ZonesAt func(camera string, ts int64) []zone.Zone
+
 // ZoneFilter keeps crops of objects whose path meets rule in the zone
-// called name on their camera, as it was drawn when the crop was taken
-// (histories by camera, as zone.Lookup returns them). Without a path, In
-// falls back to where the crop shows the object standing; other rules
+// called name, as it was in force when the crop was taken. Without a path,
+// In falls back to where the crop shows the object standing; other rules
 // cannot be judged.
-func ZoneFilter(zones map[string]zone.History, name string, rule zone.Rule) Filter {
+func ZoneFilter(at ZonesAt, name string, rule zone.Rule) Filter {
 	return func(cam string, r Record, path []zone.Sample) Verdict {
-		z, ok := zones[cam].Find(r.TS, name)
+		z, ok := zone.Find(at(cam, r.TS), name)
 		switch {
 		case !ok:
 			return Fail
@@ -301,9 +305,9 @@ func (x *Index) Paths(camera string, from, to int64) ([]Record, error) {
 // SkipIgnored wraps a filter (nil: pass everything) so that crops of
 // objects whose path stayed in the ignore zones of their camera fail (see
 // zone.Ignorable). Crops without a path go on to the filter.
-func SkipIgnored(inner Filter, zones map[string]zone.History) Filter {
+func SkipIgnored(inner Filter, at ZonesAt) Filter {
 	return func(cam string, r Record, path []zone.Sample) Verdict {
-		if zone.Ignorable(zones[cam].At(r.TS), path) {
+		if zone.Ignorable(at(cam, r.TS), path) {
 			return Fail
 		}
 		if inner == nil {
@@ -311,4 +315,25 @@ func SkipIgnored(inner Filter, zones map[string]zone.History) Filter {
 		}
 		return inner(cam, r, path)
 	}
+}
+
+// StoreZones reads the zone histories and night logs of cameras from the
+// store, for ZonesAt.
+func StoreZones(s tsv.Store, cameras []string) (ZonesAt, error) {
+	hs := map[string]zone.History{}
+	ns := map[string]night.Log{}
+	for _, cam := range cameras {
+		h, err := zone.LoadHistory(s, cam)
+		if err != nil {
+			return nil, err
+		}
+		n, err := night.Load(s, cam)
+		if err != nil {
+			return nil, err
+		}
+		hs[cam], ns[cam] = h, n
+	}
+	return func(cam string, ts int64) []zone.Zone {
+		return hs[cam].ActiveAt(ts, ns[cam].At)
+	}, nil
 }

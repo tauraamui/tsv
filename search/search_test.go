@@ -150,7 +150,7 @@ func TestPaths(t *testing.T) {
 	q := func(z zone.Zone, how zone.How) ([]Hit, Searched) {
 		t.Helper()
 		hits, seen, err := x.Query([]string{"cam1"}, t0, t0+int64(time.Hour), 0,
-			ZoneFilter(map[string]zone.History{"cam1": {{From: 0, Zones: []zone.Zone{z}}}}, z.Name, zone.Rule{How: how}), vec(1), 10)
+			ZoneFilter(histories(map[string]zone.History{"cam1": {{From: 0, Zones: []zone.Zone{z}}}}), z.Name, zone.Rule{How: how}), vec(1), 10)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -175,11 +175,11 @@ func TestPaths(t *testing.T) {
 	// search keeps to a zone (then the filter alone decides).
 	lane := []zone.Zone{{Name: "lane", Poly: []zone.Point{{0, 0.7}, {1, 0.7}, {1, 0.9}, {0, 0.9}}, Ignore: true}}
 	all := func(string, Record, []zone.Sample) Verdict { return Pass }
-	hits, _, _ := x.Query([]string{"cam1"}, t0, t0+int64(time.Hour), 0, SkipIgnored(nil, map[string]zone.History{"cam1": {{From: 0, Zones: lane}}}), vec(1), 10)
+	hits, _, _ := x.Query([]string{"cam1"}, t0, t0+int64(time.Hour), 0, SkipIgnored(nil, histories(map[string]zone.History{"cam1": {{From: 0, Zones: lane}}})), vec(1), 10)
 	if len(hits) != 1 || hits[0].Event != other.Event {
 		t.Errorf("ignored walker still found: %+v", hits)
 	}
-	hits, _, _ = x.Query([]string{"cam1"}, t0, t0+int64(time.Hour), 0, SkipIgnored(all, nil), vec(1), 10)
+	hits, _, _ = x.Query([]string{"cam1"}, t0, t0+int64(time.Hour), 0, SkipIgnored(all, histories(nil)), vec(1), 10)
 	if len(hits) != 2 {
 		t.Errorf("no ignore zones: %+v", hits)
 	}
@@ -188,16 +188,16 @@ func TestPaths(t *testing.T) {
 	// found crossing a drive that was only drawn afterwards.
 	moved := t0/1e6 + 60e3 // ms
 	later := zone.History{{From: 0}, {From: moved, Zones: append([]zone.Zone{drive}, lane...)}}
-	hits, _, _ = x.Query([]string{"cam1"}, t0, t0+int64(time.Hour), 0, SkipIgnored(nil, map[string]zone.History{"cam1": later}), vec(1), 10)
+	hits, _, _ = x.Query([]string{"cam1"}, t0, t0+int64(time.Hour), 0, SkipIgnored(nil, histories(map[string]zone.History{"cam1": later})), vec(1), 10)
 	if len(hits) != 2 {
 		t.Errorf("ignored by zones drawn after the walk: %+v", hits)
 	}
-	hits, _, _ = x.Query([]string{"cam1"}, t0, t0+int64(time.Hour), 0, ZoneFilter(map[string]zone.History{"cam1": later}, "drive", zone.Rule{How: zone.Cross}), vec(1), 10)
+	hits, _, _ = x.Query([]string{"cam1"}, t0, t0+int64(time.Hour), 0, ZoneFilter(histories(map[string]zone.History{"cam1": later}), "drive", zone.Rule{How: zone.Cross}), vec(1), 10)
 	if len(hits) != 0 {
 		t.Errorf("crossed a drive drawn after the walk: %+v", hits)
 	}
 	earlier := zone.History{{From: 0, Zones: []zone.Zone{drive}}, {From: moved}}
-	hits, _, _ = x.Query([]string{"cam1"}, t0, t0+int64(time.Hour), 0, ZoneFilter(map[string]zone.History{"cam1": earlier}, "drive", zone.Rule{How: zone.Cross}), vec(1), 10)
+	hits, _, _ = x.Query([]string{"cam1"}, t0, t0+int64(time.Hour), 0, ZoneFilter(histories(map[string]zone.History{"cam1": earlier}), "drive", zone.Rule{How: zone.Cross}), vec(1), 10)
 	if len(hits) != 1 || hits[0].TS != walker.TS {
 		t.Errorf("crossed the drive as drawn then: %+v", hits)
 	}
@@ -214,4 +214,9 @@ func TestPaths(t *testing.T) {
 	if hits, _ := q(drive, zone.Cross); len(hits) != 0 {
 		t.Errorf("old path still used: %+v", hits)
 	}
+}
+
+// histories gives the zones in force by camera and time, never night.
+func histories(h map[string]zone.History) ZonesAt {
+	return func(cam string, ts int64) []zone.Zone { return h[cam].ActiveAt(ts, nil) }
 }

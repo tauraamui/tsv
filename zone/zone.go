@@ -47,6 +47,29 @@ type Zone struct {
 	// outside): an object that stays in such zones is left out of the
 	// event list and of searches that do not name the zone. See Ignorable.
 	Ignore bool `json:"ignore,omitempty"`
+	// Night limits an ignore zone to when the camera is in night vision
+	// (see package night): Christmas lights in a window, or their
+	// reflection on the road, are only noise in the dark. By day the zone
+	// is as if it were not there. See Active.
+	Night bool `json:"night,omitempty"`
+}
+
+// Active is the zones in force given whether it is night: night-only
+// zones are left out by day.
+func Active(zones []Zone, night bool) []Zone {
+	if night {
+		return zones
+	}
+	var out []Zone
+	for _, z := range zones {
+		if !z.Night {
+			out = append(out, z)
+		}
+	}
+	if len(out) == len(zones) {
+		return zones
+	}
+	return out
 }
 
 // Path is the camera's zone file.
@@ -93,6 +116,8 @@ func Validate(zones []Zone) error {
 			return fmt.Errorf("zone name %q has unprintable characters", z.Name)
 		case seen[strings.ToLower(z.Name)]:
 			return fmt.Errorf("two zones named %q", z.Name)
+		case z.Night && !z.Ignore:
+			return fmt.Errorf("zone %q: only an ignore zone can be night-only", z.Name)
 		case z.Color != "" && !color.MatchString(z.Color):
 			return fmt.Errorf("zone %q: colour %q is not #rrggbb", z.Name, z.Color)
 		case len(z.Poly) < 3 || len(z.Poly) > MaxPoints:

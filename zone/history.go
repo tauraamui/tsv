@@ -136,6 +136,12 @@ func (h History) At(ts int64) []Zone {
 	return nil
 }
 
+// ActiveAt is the zones in force at ts (Unix ns), night-only ones only if
+// night says it was dark then (nil: never).
+func (h History) ActiveAt(ts int64, night func(ts int64) bool) []Zone {
+	return Active(h.At(ts), night != nil && night(ts))
+}
+
 // Find is the zone called name in force at ts (Unix ns), ignoring case.
 func (h History) Find(ts int64, name string) (Zone, bool) {
 	return Find(h.At(ts), name)

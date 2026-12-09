@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"git.catkin.dev/tauraamui/tsv"
+	nightlog "git.catkin.dev/tauraamui/tsv/night"
 	"git.catkin.dev/tauraamui/tsv/reolink"
 	"git.catkin.dev/tauraamui/tsv/zone"
 )
@@ -72,12 +73,14 @@ func gridString(cells []bool) string {
 }
 
 // syncArea brings the camera's motion area into line with the camera's
-// current ignore zones, and reports what it did ("" for nothing).
-func syncArea(ctx context.Context, cam *reolink.Client, store tsv.Store, name string) (string, error) {
+// current ignore zones (night-only ones if dark is set), and reports what
+// it did ("" for nothing).
+func syncArea(ctx context.Context, cam *reolink.Client, store tsv.Store, name string, dark bool) (string, error) {
 	zs, err := zone.Load(store, name)
 	if err != nil {
 		return "", err
 	}
+	zs = zone.Active(zs, dark)
 	cur, err := cam.MotionArea(ctx)
 	if err != nil {
 		return "", err
@@ -115,6 +118,9 @@ func syncArea(ctx context.Context, cam *reolink.Client, store tsv.Store, name st
 		} else {
 			did += ", no ignore zones"
 		}
+		if dark {
+			did += " (night vision)"
+		}
 	}
 	next := areaState{Cols: cur.Cols, Rows: cur.Rows, Base: gridString(base), Wrote: want.String()}
 	if st == nil || *st != next {
@@ -131,12 +137,14 @@ func syncArea(ctx context.Context, cam *reolink.Client, store tsv.Store, name st
 }
 
 // motionAreaLoop keeps the camera's motion area in line with the ignore
-// zones: when the zone file changes, and every areaCheck anyway.
+// zones: when the zone file changes, when night vision comes on or goes
+// off (night-only zones), and every areaCheck anyway.
 func motionAreaLoop(ctx context.Context, cam *reolink.Client, store tsv.Store, name string) {
 	path := zone.Path(store, name)
 	var seen time.Time // the zone file's mtime last synced
 	var checked time.Time
 	lastErr := ""
+	wasDark := false
 	t := time.NewTicker(areaPoll)
 	defer t.Stop()
 	for {
@@ -144,9 +152,16 @@ func motionAreaLoop(ctx context.Context, cam *reolink.Client, store tsv.Store, n
 		if fi, err := os.Stat(path); err == nil {
 			mod = fi.ModTime()
 		}
-		if !mod.Equal(seen) || time.Since(checked) >= areaCheck {
+		// Night-only zones follow the night log, once it is up to date
+		// (while it is still being read back over old footage, its end
+		// says nothing about now): until then the last state stands.
+		dark := wasDark
+		if l, err := nightlog.Load(store, name); err == nil && time.Since(time.UnixMilli(l.Checked)) < 5*time.Minute {
+			dark = l.At(time.Now().UnixNano())
+		}
+		if !mod.Equal(seen) || dark != wasDark || time.Since(checked) >= areaCheck {
 			c, cancel := context.WithTimeout(ctx, 30*time.Second)
-			did, err := syncArea(c, cam, store, name)
+			did, err := syncArea(c, cam, store, name, dark)
 			cancel()
 			switch {
 			case err != nil && ctx.Err() == nil:
@@ -160,7 +175,7 @@ func motionAreaLoop(ctx context.Context, cam *reolink.Client, store tsv.Store, n
 				} else if lastErr != "" {
 					log.Print("motion area: in line with the ignore zones again")
 				}
-				seen, checked, lastErr = mod, time.Now(), ""
+				seen, checked, lastErr, wasDark = mod, time.Now(), "", dark
 			}
 		}
 		select {

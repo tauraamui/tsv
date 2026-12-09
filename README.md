@@ -92,6 +92,7 @@ See `format.go` for exact offsets.
 | `cmd/tsvdetect` | offline detector: decodes stored motion events (ffmpeg, VAAPI), runs YOLOX-s via ONNX Runtime, annotates people, vehicles and animals, and embeds crops of them for search |
 | `tsv/search` | the search sidecars (`<HH>.vec` beside each hour file: vector + JPEG crop per record, append-only, CRC'd) and ranking (pure Go) |
 | `tsv/clip` | MobileCLIP-S2 image and text models via ONNX Runtime, CLIP's BPE tokenizer, crop preparation |
+| `tsv/night` | when a camera was in night vision, read from its footage (`<root>/<camera>/night.json`), for night-only zones |
 | `tsv/zone` | named areas of a camera's picture (`<root>/<camera>/zones.json`), with a set for each view the camera has had; polygon tests (pure Go) |
 
 The format and recorder use no cgo and no third-party modules. `tsvdetect`
@@ -277,7 +278,26 @@ back on when the zone goes or stops being an ignore zone. What the camera
 watched before, and any change made in the camera's own app since, is
 kept in `<root>/<camera>/motion-area.json`, so only TSV's own masks come
 and go; the camera is checked every 10 minutes in case it was reset.
-`tsvd -mask-ignore=false` leaves the camera's motion area alone. Marking
+`tsvd -mask-ignore=false` leaves the camera's motion area alone.
+
+An ignore zone can be **only at night** (the box beside "Ignore what
+stays in here"): Christmas lights in a window, or their reflection on a
+wet road, are only noise in the dark. Night means the camera was in night
+vision, its black-and-white infrared picture: the camera's API does not
+say when it switches, so tsvd reads it from the footage, where the
+picture then has no colour at all (on cam1 the spread of the colour
+planes is never above 0.5 at night and never below 6 by day). It goes
+back over the footage kept, a frame every 10 minutes with each switch
+narrowed down to 30 s (about 4 minutes of one core, once), then looks at
+a frame a minute as it records, and keeps the log in
+`<root>/<camera>/night.json` (needs ffmpeg). A night-only zone applies to
+the event list, searches and paths only for what was seen in the dark,
+by the log; by day it is as if it were not there. The camera's motion
+area masks it when night vision comes on and gives it back when it goes
+off. The page draws night-only zones only over footage from the dark, and
+the timelines show night vision as a band along the top
+(`"night"` in `/api/day`). On cam1 night vision came on at 16:11–16:16
+and went off at 07:36 in early December. Marking
 the road an ignore zone would also stop the camera reporting motion
 there; the detector still sees what moves on it. On cam1 with the road
 marked, about half the vehicle events (124 of 241 over 5–8 Dec) and a tenth

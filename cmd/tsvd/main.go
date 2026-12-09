@@ -63,6 +63,7 @@ func main() {
 	if *detect {
 		go detectLoop(ctx, &reolink.Client{Host: host, User: user, Pass: pass}, rec, &mu, *poll, *postroll, h)
 	}
+	go nightLoop(ctx, store, *cam, *retain)
 	if *maskArea {
 		go motionAreaLoop(ctx, &reolink.Client{Host: host, User: user, Pass: pass}, store, *cam)
 	}

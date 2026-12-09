@@ -134,7 +134,8 @@ func (s *server) saveZones(w http.ResponseWriter, r *http.Request) {
 // zone.Ignorable), as they were drawn at the time, from the paths the
 // detector recorded.
 type ignorer struct {
-	zones zone.History
+	zones search.ZonesAt
+	cam   string
 	paths []search.Record
 }
 
@@ -147,11 +148,15 @@ func (s *server) ignorer(cam string, from, to int64) (*ignorer, error) {
 	if !h.AnyIgnore() {
 		return nil, nil
 	}
+	at, err := search.StoreZones(s.store, []string{cam})
+	if err != nil {
+		return nil, err
+	}
 	ps, err := s.index.Paths(cam, from, to)
 	if err != nil {
 		return nil, err
 	}
-	return &ignorer{zones: h, paths: ps}, nil
+	return &ignorer{zones: at, cam: cam, paths: ps}, nil
 }
 
 // ignored reports whether every object seen in a clip stayed in the
@@ -186,7 +191,7 @@ func (ig *ignorer) ignored(c tsv.Clip) bool {
 		}
 	}
 	for _, p := range objs {
-		if !zone.Ignorable(ig.zones.At(p.TS), p.Path) {
+		if !zone.Ignorable(ig.zones(ig.cam, p.TS), p.Path) {
 			return false
 		}
 	}
@@ -218,7 +223,7 @@ func (s *server) paths(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "to must be after from, at most an hour on", http.StatusBadRequest)
 		return
 	}
-	h, err := zone.LoadHistory(s.store, cam)
+	at, err := search.StoreZones(s.store, []string{cam})
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
@@ -237,7 +242,7 @@ func (s *server) paths(w http.ResponseWriter, r *http.Request) {
 	round := func(f float32) float64 { return math.Round(float64(f)*1e3) / 1e3 }
 	out := make([]path, 0, len(ps))
 	for _, p := range ps {
-		q := path{Kind: p.Kind.String(), Ignored: zone.Ignorable(h.At(p.TS), p.Path), Pts: make([][3]float64, len(p.Path))}
+		q := path{Kind: p.Kind.String(), Ignored: zone.Ignorable(at(cam, p.TS), p.Path), Pts: make([][3]float64, len(p.Path))}
 		if p.Event != 0 {
 			q.Event = ms(p.Event)
 		}

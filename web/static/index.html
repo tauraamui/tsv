@@ -150,6 +150,7 @@
       <input id="zoneName" maxlength="40" placeholder="Name, e.g. drive" aria-label="Zone name">
       <input id="zoneColor" type="color" aria-label="Zone colour">
       <label id="zoneIgnoreL" title="Leave out events whose objects only move in here (traffic on a road), unless a search names the zone; the camera's own motion detection stops looking here too (Christmas lights in a window)"><input type="checkbox" id="zoneIgnore"> Ignore what stays in here</label>
+      <label id="zoneNightL" title="Only ignore it while the camera is in night vision (lights in a window): by day the zone is as if it were not there"><input type="checkbox" id="zoneNight"> Only at night</label>
       <button type="button" id="zoneDel">Delete zone</button>
       <span id="zoneSetInfo"></span>
       <label id="zoneMovedL" title="Footage from before keeps the zones drawn for the old view"><input type="checkbox" id="zoneMoved"> The camera moved: these zones start at <span id="zoneMovedAt"></span></label>
@@ -204,7 +205,7 @@ const HOUR = 3600e3;
 
 let start = 0;          // Unix ms of the keyframe the current stream starts at
 let dayStart = 0;       // local midnight of the day shown, Unix ms
-let data = { coverage: [], events: [] };
+let data = { coverage: [], events: [], night: [] };
 let hidden = new Set(JSON.parse(localStorage.getItem("tsv.hidden") || "[]")); // kinds filtered out
 let me = { canWrite: false, name: "" };
 let selected = "";      // id of the event last clicked
@@ -247,7 +248,7 @@ async function loadDay(ms) {
   const ign = kept.filter(e => e.ignored).length;
   $("covText").textContent = `${(covered / HOUR).toFixed(1)} h recorded, ${kept.length - ign} events${ign ? `, ${ign} ignored` : ""}${gone ? `, ${gone} hidden` : ""}`;
   $("showIgnoredL").hidden = !ign && !$("showIgnored").checked;
-  renderFilters(); renderEvents(); renderTimelines();
+  renderFilters(); renderEvents(); renderTimelines(); syncZoneSet();
 }
 
 async function play(ms) {
@@ -476,6 +477,9 @@ function drawStrip(svg, from, to, tickEvery, label) {
     svg.append(r);
   };
   rect(0, W, barY, barH, "#1c1d21");
+  // Night vision: a band along the top.
+  for (const [s, e] of data.night || []) if (e > from && s < to)
+    rect(x(Math.max(s, from)), x(Math.min(e, to)), 0, barY, "#6b74d6", `night vision ${hhmmss(s).slice(0, 5)}–${hhmmss(e).slice(0, 5)}`);
   for (const [s, e] of data.coverage) if (e > from && s < to) rect(x(Math.max(s, from)), x(Math.min(e, to)), barY, barH, kindColor("cov"));
   for (const e of visible()) if (e.end > from && e.start < to)
     rect(x(Math.max(e.start, from)), x(Math.min(e.end, to)), barY + 3, barH - 6, kindColor(e.kind), `${kindName(e.kind)} ${hhmmss(e.start)} (${dur(e.end - e.start)})${e.note ? ": " + e.note : ""}`);
@@ -678,6 +682,15 @@ function setZoneSets(sets) {
   zoneSets = sets || []; zoneSet = null;
   renderZoneSelect(); syncZoneSet();
 }
+// Whether the camera was in night vision at ms (the loaded day's log).
+function isNight(ms) {
+  const n = data.night || [], last = n[n.length - 1];
+  // The day's data is fetched once a minute: a night still going on runs
+  // past what it said (live view).
+  return n.some(([s, e]) => ms >= s && ms <= e) || (!!data.nightNow && !!last && ms > last[1] && ms - last[1] < 10 * 60e3);
+}
+const onScreen = () => live || !start ? Date.now() : now();
+
 // The camera's zones as drawn for what it saw at ms: a camera that was
 // moved has a set for each view.
 function zoneSetAt(ms) {
@@ -685,10 +698,11 @@ function zoneSetAt(ms) {
   for (const x of zoneSets) if (x.from <= ms) s = x;
   return s;
 }
+let zoneDark = false;  // whether night-only zones are drawn
 function syncZoneSet() {
-  const s = zoneSetAt(live || !start ? Date.now() : now());
-  if (s === zoneSet) return;
-  zoneSet = s; zones = s ? s.zones : [];
+  const t = onScreen(), s = zoneSetAt(t), dark = isNight(t);
+  if (s === zoneSet && dark === zoneDark) return;
+  zoneSet = s; zones = s ? s.zones : []; zoneDark = dark;
   if (!edit) drawZones();
 }
 function renderZoneSelect() {
@@ -715,7 +729,9 @@ function frameRect() {
 }
 
 function drawZones() {
-  const list = edit ? edit.zones : showZones ? zones : zones.filter(z => focusZone && z.name.toLowerCase() === focusZone.toLowerCase());
+  // Night-only zones are drawn only over footage from the dark (always while editing).
+  const inForce = zones.filter(z => !z.night || zoneDark);
+  const list = edit ? edit.zones : showZones ? inForce : inForce.filter(z => focusZone && z.name.toLowerCase() === focusZone.toLowerCase());
   zl.replaceChildren();
   zl.classList.toggle("editing", !!edit);
   const f = frameRect();
@@ -733,7 +749,7 @@ function drawZones() {
       stroke: col, "stroke-width": sel ? 3 : 2, "stroke-linejoin": "round", "data-z": i });
     if (z.ignore) poly.setAttribute("stroke-dasharray", "7 5");
     const top = pts.reduce((a, p) => p[1] < a[1] || (p[1] === a[1] && p[0] < a[0]) ? p : a);
-    el("text", { x: top[0] + 4, y: Math.max(top[1] - 6, 14), fill: col, class: "lbl" }).textContent = z.name + (z.ignore ? " (ignored)" : "");
+    el("text", { x: top[0] + 4, y: Math.max(top[1] - 6, 14), fill: col, class: "lbl" }).textContent = z.name + (z.ignore ? z.night ? " (ignored at night)" : " (ignored)" : "");
   });
   const z = edit && list[edit.sel];
   if (!z) return;
@@ -853,6 +869,8 @@ function syncEditor() {
   const z = edit && edit.zones[edit.sel];
   $("zoneName").disabled = $("zoneColor").disabled = $("zoneDel").disabled = $("zoneIgnore").disabled = !z;
   $("zoneIgnore").checked = !!(z && z.ignore);
+  $("zoneNight").disabled = !(z && z.ignore);
+  $("zoneNight").checked = !!(z && z.ignore && z.night);
   $("zoneName").value = z ? z.name : "";
   $("zoneColor").value = z ? zoneColor(z, edit.sel) : "#ffffff";
   if (edit) {
@@ -897,12 +915,13 @@ function newZone() {
 $("zoneNew").onclick = () => { if (edit.zones.length >= 16) { status.textContent = "At most 16 zones"; return; } newZone(); syncEditor(); drawZones(); };
 $("zoneName").oninput = () => { const z = edit && edit.zones[edit.sel]; if (z) { z.name = $("zoneName").value; drawZones(); } };
 $("zoneColor").oninput = () => { const z = edit && edit.zones[edit.sel]; if (z) { z.color = $("zoneColor").value; drawZones(); } };
-$("zoneIgnore").onchange = () => { const z = edit && edit.zones[edit.sel]; if (z) { z.ignore = $("zoneIgnore").checked; drawZones(); } };
+$("zoneIgnore").onchange = () => { const z = edit && edit.zones[edit.sel]; if (z) { z.ignore = $("zoneIgnore").checked; if (!z.ignore) z.night = false; syncEditor(); drawZones(); } };
+$("zoneNight").onchange = () => { const z = edit && edit.zones[edit.sel]; if (z) { z.night = z.ignore && $("zoneNight").checked; drawZones(); } };
 $("zoneDel").onclick = () => { if (edit && edit.zones[edit.sel]) { edit.zones.splice(edit.sel, 1); edit.sel = -1; syncEditor(); drawZones(); } };
 $("zoneCancel").onclick = closeEdit;
 $("zoneSave").onclick = async () => {
   const body = { cam: edit.cam, zones: edit.zones.map((z, i) => ({ name: z.name.trim(), color: zoneColor(z, i),
-    ignore: !!z.ignore, poly: z.poly.map(p => p.map(c => Math.round(c * 1e4) / 1e4)) })) };
+    ignore: !!z.ignore, night: !!(z.ignore && z.night), poly: z.poly.map(p => p.map(c => Math.round(c * 1e4) / 1e4)) })) };
   const moved = $("zoneMoved").checked && zoneSets.length;
   if (moved) body.from = edit.at; else body.set = edit.set;
   let r;

@@ -137,23 +137,31 @@ func (s *server) searchHandler(w http.ResponseWriter, r *http.Request) {
 		for c := range zs {
 			cams = append(cams, c)
 		}
-		where = search.ZoneFilter(zs, zoneName, rule)
+		at, err := search.StoreZones(s.store, cams)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		where = search.ZoneFilter(at, zoneName, rule)
 	} else if q.Get("ignored") != "1" {
 		// Leave out what stayed in ignore zones (traffic on the road),
-		// as they were drawn at the time.
-		ign := map[string]zone.History{}
+		// as they were in force at the time.
+		anyIgnore := false
 		for _, cam := range cams {
 			h, err := zone.LoadHistory(s.store, cam)
 			if err != nil {
 				http.Error(w, err.Error(), http.StatusInternalServerError)
 				return
 			}
-			if h.AnyIgnore() {
-				ign[cam] = h
-			}
+			anyIgnore = anyIgnore || h.AnyIgnore()
 		}
-		if len(ign) > 0 {
-			where = search.SkipIgnored(nil, ign)
+		if anyIgnore {
+			at, err := search.StoreZones(s.store, cams)
+			if err != nil {
+				http.Error(w, err.Error(), http.StatusInternalServerError)
+				return
+			}
+			where = search.SkipIgnored(nil, at)
 		}
 	}
 

@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"git.catkin.dev/tauraamui/tsv"
+	"git.catkin.dev/tauraamui/tsv/night"
 	"git.catkin.dev/tauraamui/tsv/search"
 	"git.catkin.dev/tauraamui/tsv/zone"
 )
@@ -254,6 +255,43 @@ func TestZones(t *testing.T) {
 	if w := post(t, h, "/api/zones", fmt.Sprintf(`{"cam":"cam1","from":%d,"zones":[]}`, time.Now().Add(time.Hour).UnixMilli())); w.Code != http.StatusBadRequest {
 		t.Errorf("zones from the future: %d", w.Code)
 	}
+	// Night-only: the pavement walker is ignored only if it was dark.
+	if w := post(t, h, "/api/zones", `{"cam":"cam1","zones":[{"name":"pavement","poly":[[0,0.4],[1,0.4],[1,0.5],[0,0.5]],"ignore":true,"night":true}]}`); w.Code != 200 {
+		t.Fatalf("night-only zone: %d %s", w.Code, w.Body.String())
+	}
+	if w := post(t, h, "/api/zones", `{"cam":"cam1","zones":[{"name":"pavement","poly":[[0,0.4],[1,0.4],[1,0.5],[0,0.5]],"night":true}]}`); w.Code != http.StatusBadRequest {
+		t.Errorf("night-only but not ignore: %d", w.Code)
+	}
+	ignoredB := func() bool {
+		for _, e := range dayEvents(t, h, false) {
+			if e.Start == b/1e6 {
+				return e.Ignored
+			}
+		}
+		return false
+	}
+	if ignoredB() {
+		t.Error("ignored by a night-only zone by day (no night log)")
+	}
+	dark := night.Log{From: t0.UnixMilli(), Checked: t0.Add(time.Hour).UnixMilli(),
+		Spans: [][2]int64{{b/1e6 - 60e3, b/1e6 + 60e3}}}
+	if err := night.Save(store, "cam1", dark); err != nil {
+		t.Fatal(err)
+	}
+	if !ignoredB() {
+		t.Error("not ignored by a night-only zone in the dark")
+	}
+	var dd struct{ Night [][2]int64 }
+	json.Unmarshal(get(t, h, fmt.Sprintf("/api/day?cam=cam1&from=%d&to=%d", msT(t0), msT(t0.Add(time.Hour)))).Body.Bytes(), &dd)
+	if len(dd.Night) != 1 || dd.Night[0][0] != b/1e6-60e3 {
+		t.Errorf("day's night spans: %v", dd.Night)
+	}
+	ri.Results = nil
+	json.Unmarshal(get(t, h, "/api/search?q=pink").Body.Bytes(), &ri)
+	if len(ri.Results) != 1 || ri.Results[0].Event.Start != a/1e6 {
+		t.Errorf("night: ignored person still searched: %+v", ri.Results)
+	}
+
 	if b, _ := os.ReadFile(logPath); !strings.Contains(string(b), `"action":"zones from"`) || !strings.Contains(string(b), fmt.Sprintf(`"set":%d`, moved)) {
 		t.Errorf("audit log: %s", b)
 	}
