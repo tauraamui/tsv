@@ -78,10 +78,19 @@ end)
 -- of them before it starts (see tsvctl's --cache-pause-wait); after that,
 -- run a little fast whenever more than LAG+0.8 s has piled up (after a
 -- stall, say), so the picture never drifts far behind the live edge.
-local LAG = 1.2
+-- Far behind (paused, or the window could not draw while the screen was
+-- locked) is too far to run off at 1.1x: open the stream afresh, which
+-- starts at the newest keyframe.
+local LAG, REOPEN = 1.2, 8
 mp.add_periodic_timer(0.5, function()
   local ahead = mp.get_property_number("demuxer-cache-duration")
   if not ahead then return end
+  if ahead > REOPEN and not mp.get_property_bool("pause") then
+    mp.msg.info(string.format("%.0f s behind live: reopening", ahead))
+    mp.set_property_number("speed", 1)
+    mp.commandv("loadfile", mp.get_property("path"), "replace")
+    return
+  end
   local speed = mp.get_property_number("speed", 1)
   if ahead > LAG + 0.8 and speed == 1 then
     mp.set_property_number("speed", 1.1)
