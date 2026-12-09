@@ -89,6 +89,10 @@ func (t *Track) Picks(n int) []Sighting {
 	return out
 }
 
+// Sightings are every frame the track was seen in, in time order. The
+// slice is the track's own: read it, never change it.
+func (t *Track) Sightings() []Sighting { return t.seen }
+
 // Moved is how far the track's centre got from where it started, at most,
 // as a fraction of the frame diagonal.
 func (t *Track) Moved() float32 { return t.maxMove }

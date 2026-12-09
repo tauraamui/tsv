@@ -19,10 +19,20 @@
 //	POST /api/hide {"cam", "id"}      hide an event (a tombstone; nothing is deleted)
 //	POST /api/restore {"cam", "id"}   bring a hidden event back
 //	POST /api/bookmark {"cam", "t", "note"}  mark an instant; returns the new event
-//	GET /api/search?q=[&cam=&from=&to=&kind=&limit=&hidden=]
-//	                                  {"results": [...], "searched": {"crops", "oldest", "newest"}}:
+//	GET /api/search?q=[&cam=&from=&to=&kind=&zone=&how=&stay=&parse=&limit=&hidden=]
+//	                                  {"results": [...], "searched": {"crops", "oldest", "newest", "unchecked"}}:
 //	                                  what the detector saw, best match to the description first,
-//	                                  one per event (see package search)
+//	                                  one per event (see package search); with zone, only objects
+//	                                  whose path was in (how=in, the default), came into (enter),
+//	                                  crossed (cross) or stayed stay= seconds in (stay, 10 s) the zone
+//	                                  of that name, on the cameras that have one; "unchecked" counts
+//	                                  sightings left out for having no path to judge; the description
+//	                                  is read for a zone phrase ("across my drive") and a kind ("van")
+//	                                  unless parse=0, parameters given win, and "understood" says what
+//	                                  it took from the words: {"text", "zone", "how", "kind"}
+//	GET /api/zones?cam=               {"zones": [{"name", "poly": [[x, y], ...], "color"}, ...]}
+//	                                  (x, y: 0..1 of the frame from its top left; see package zone)
+//	POST /api/zones {"cam", "zones"}  replace the camera's zones
 //	GET /crop?cam=&t=&o=              a search result's JPEG
 //
 // /api/day?...&hidden=1 also lists hidden events, flagged "hidden". Writes
@@ -45,6 +55,7 @@ import (
 	"os"
 	"sort"
 	"strconv"
+	"sync"
 	"time"
 
 	"git.catkin.dev/tauraamui/tsv"
@@ -96,6 +107,8 @@ func Handler(store tsv.Store, opts Options) http.Handler {
 	mux.HandleFunc("POST /api/bookmark", s.bookmarkHandler)
 	mux.HandleFunc("GET /api/search", s.searchHandler)
 	mux.HandleFunc("GET /crop", s.crop)
+	mux.HandleFunc("GET /api/zones", s.zones)
+	mux.HandleFunc("POST /api/zones", s.saveZones)
 	sub, _ := fs.Sub(static, "static")
 	mux.Handle("GET /", http.FileServerFS(sub))
 	return mux
@@ -109,6 +122,7 @@ type server struct {
 	writers  []string
 	embedder Embedder
 	index    *search.Index
+	zoneMu   sync.Mutex // one zone save at a time
 }
 
 func writeJSON(w http.ResponseWriter, v any) {

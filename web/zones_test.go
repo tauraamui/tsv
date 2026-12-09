@@ -1,0 +1,145 @@
+package web
+
+import (
+	"encoding/json"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"git.catkin.dev/tauraamui/tsv"
+	"git.catkin.dev/tauraamui/tsv/search"
+	"git.catkin.dev/tauraamui/tsv/zone"
+)
+
+func TestZones(t *testing.T) {
+	store := testStore(t)
+	logPath := filepath.Join(t.TempDir(), "audit.jsonl")
+	f := &fakeEmbedder{}
+	h := Handler(store, Options{AuditLog: logPath, Writers: []string{"local"}, Search: f})
+
+	if w := get(t, h, "/api/zones?cam=cam1"); w.Code != 200 || strings.TrimSpace(w.Body.String()) != `{"zones":[]}` {
+		t.Errorf("no zones: %d %s", w.Code, w.Body.String())
+	}
+	if w := get(t, h, "/api/zones?cam=../x"); w.Code != http.StatusBadRequest {
+		t.Errorf("bad camera: %d", w.Code)
+	}
+
+	// The bottom half of the frame is the drive.
+	drive := `{"cam":"cam1","zones":[{"name":"drive","poly":[[0,0.5],[1,0.5],[1,1],[0,1]],"color":"#e8a33d"}]}`
+	if w := post(t, h, "/api/zones", drive, "Tailscale-User-Login", "eve@example.com"); w.Code != http.StatusForbidden {
+		t.Errorf("save by a viewer: %d", w.Code)
+	}
+	for _, bad := range []string{
+		`{"cam":"cam1","zones":[{"name":"drive","poly":[[0,0.5],[1,0.5]]}]}`,
+		`{"cam":"nope","zones":[]}`,
+	} {
+		if w := post(t, h, "/api/zones", bad); w.Code != http.StatusBadRequest {
+			t.Errorf("%s: %d", bad, w.Code)
+		}
+	}
+	if w := post(t, h, "/api/zones", drive); w.Code != 200 {
+		t.Fatalf("save: %d %s", w.Code, w.Body.String())
+	}
+	var got struct{ Zones []zone.Zone }
+	json.Unmarshal(get(t, h, "/api/zones?cam=cam1").Body.Bytes(), &got)
+	if len(got.Zones) != 1 || got.Zones[0].Name != "drive" || len(got.Zones[0].Poly) != 4 {
+		t.Fatalf("zones %+v", got)
+	}
+	if b, _ := os.ReadFile(logPath); !strings.Contains(string(b), `"action":"zones"`) || !strings.Contains(string(b), `"poly"`) {
+		t.Errorf("audit log: %s", b)
+	}
+
+	// Two events: a person on the drive (feet low in the frame) and one on
+	// the pavement above it, whose crop is the closer match.
+	a := t0.Add(time.Minute).UnixNano()
+	b := t0.Add(3 * time.Minute).UnixNano()
+	for _, start := range []int64{a, b} {
+		if _, err := store.Annotate(tsv.Annotation{Camera: "cam1", Kind: tsv.KindPerson, Confidence: 0.9,
+			Start: start, End: start + 10e9, Preroll: 3 * time.Second}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rec := func(ts, event int64, box search.Box, v []float32) search.Record {
+		return search.Record{TS: ts, Event: event, Kind: tsv.KindPerson, Model: search.ModelMobileCLIPS2,
+			Box: box, Vec: v, JPEG: []byte("j")}
+	}
+	onDrive := search.Box{X1: 0.4, Y1: 0.3, X2: 0.5, Y2: 0.8}
+	above := search.Box{X1: 0.4, Y1: 0.1, X2: 0.5, Y2: 0.45} // reaches down near the drive, feet outside it
+	if err := search.Append(search.Path(store, "cam1", a), rec(a+1e9, a, onDrive, unit(1)),
+		rec(b+1e9, b, above, unit(0))); err != nil {
+		t.Fatal(err)
+	}
+	var r struct {
+		Results  []Result
+		Searched struct{ Crops int }
+	}
+	w := get(t, h, "/api/search?q=pink&zone=Drive")
+	if w.Code != 200 {
+		t.Fatalf("zone search: %d %s", w.Code, w.Body.String())
+	}
+	json.Unmarshal(w.Body.Bytes(), &r)
+	if len(r.Results) != 1 || r.Results[0].Event == nil || r.Results[0].Event.Start != a/1e6 || r.Searched.Crops != 1 {
+		t.Errorf("zone search %+v", r)
+	}
+	if w := get(t, h, "/api/search?q=pink&zone=garden"); w.Code != http.StatusBadRequest {
+		t.Errorf("unknown zone: %d", w.Code)
+	}
+	// The person on the drive walked down it and out of shot: a crossing.
+	// The other has no path, so cannot be judged.
+	var walk []zone.Sample
+	for i := 0; i <= 6; i++ {
+		walk = append(walk, zone.Sample{TS: a + int64(i)*250e6, X: 0.45, Y: 0.4 + 0.1*float32(i)})
+	}
+	if err := search.Append(search.Path(store, "cam1", a), search.Record{TS: a, Event: a, Kind: tsv.KindPerson,
+		Model: search.ModelPath, Path: walk}); err != nil {
+		t.Fatal(err)
+	}
+	var rc struct {
+		Results  []Result
+		Searched struct{ Crops, Unchecked int }
+	}
+	w = get(t, h, "/api/search?q=pink&zone=drive&how=cross")
+	json.Unmarshal(w.Body.Bytes(), &rc)
+	if w.Code != 200 || len(rc.Results) != 1 || rc.Results[0].Event.Start != a/1e6 || rc.Searched.Unchecked != 1 {
+		t.Errorf("crossed: %d %+v", w.Code, rc)
+	}
+	rc.Results = nil
+	json.Unmarshal(get(t, h, "/api/search?q=pink&zone=drive&how=stay&stay=5").Body.Bytes(), &rc)
+	if len(rc.Results) != 0 {
+		t.Errorf("stayed 5 s: %+v", rc.Results)
+	}
+	for _, u := range []string{"/api/search?q=pink&zone=drive&how=near", "/api/search?q=pink&zone=drive&how=stay&stay=x"} {
+		if w := get(t, h, u); w.Code != http.StatusBadRequest {
+			t.Errorf("%s: %d", u, w.Code)
+		}
+	}
+	// The same, typed: the zone phrase and the kind come from the words.
+	var ru struct {
+		Results    []Result
+		Understood map[string]string
+	}
+	json.Unmarshal(get(t, h, "/api/search?q=pink+person+walking+across+the+drive").Body.Bytes(), &ru)
+	if len(ru.Results) != 1 || ru.Understood["zone"] != "drive" || ru.Understood["how"] != "cross" ||
+		ru.Understood["kind"] != "person" || f.asked[len(f.asked)-1] != "a photo of pink person walking" {
+		t.Errorf("typed: %+v, asked %q", ru, f.asked[len(f.asked)-1])
+	}
+	// Menus win: how=stay from the request, not cross from the words.
+	ru.Results, ru.Understood = nil, nil
+	json.Unmarshal(get(t, h, "/api/search?q=person+walking+across+the+drive&zone=drive&how=stay").Body.Bytes(), &ru)
+	if len(ru.Results) != 0 || ru.Understood["zone"] != "" {
+		t.Errorf("menus: %+v", ru)
+	}
+	// parse=0: the words as typed, no zone.
+	ru.Results, ru.Understood = nil, nil
+	json.Unmarshal(get(t, h, "/api/search?q=person+walking+across+the+drive&parse=0").Body.Bytes(), &ru)
+	if len(ru.Results) != 2 || len(ru.Understood) != 0 || f.asked[len(f.asked)-1] != "a photo of person walking across the drive" {
+		t.Errorf("parse=0: %+v, asked %q", ru, f.asked[len(f.asked)-1])
+	}
+	json.Unmarshal(get(t, h, "/api/search?q=pink").Body.Bytes(), &r)
+	if len(r.Results) != 2 || r.Results[0].Event.Start != b/1e6 {
+		t.Errorf("without zone %+v", r.Results)
+	}
+}

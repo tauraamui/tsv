@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"git.catkin.dev/tauraamui/tsv"
+	"git.catkin.dev/tauraamui/tsv/zone"
 )
 
 // Write actions: hiding and restoring events, and bookmarks. Who did each
@@ -38,13 +39,15 @@ type Entry struct {
 	Time   time.Time `json:"time"`
 	User   string    `json:"user"` // Tailscale login, or "local"
 	Name   string    `json:"name,omitempty"`
-	Action string    `json:"action"` // hide, restore, bookmark
+	Action string    `json:"action"` // hide, restore, bookmark, zones
 	Cam    string    `json:"cam"`
-	ID     string    `json:"id"`
-	Kind   string    `json:"kind"`
-	Start  int64     `json:"start"` // ms
-	End    int64     `json:"end"`   // ms
+	ID     string    `json:"id,omitempty"`
+	Kind   string    `json:"kind,omitempty"`
+	Start  int64     `json:"start,omitempty"` // ms
+	End    int64     `json:"end,omitempty"`   // ms
 	Note   string    `json:"note,omitempty"`
+	// zones: the camera's whole set as saved.
+	Zones []zone.Zone `json:"zones,omitempty"`
 }
 
 // audit is the append-only log plus, per event, the latest change and the
@@ -80,6 +83,9 @@ func openAudit(path string) *audit {
 }
 
 func (a *audit) note(e Entry) {
+	if e.ID == "" {
+		return // not about an event (zones)
+	}
 	k := e.Cam + "/" + e.ID
 	a.last[k] = e
 	if e.Action == "bookmark" {

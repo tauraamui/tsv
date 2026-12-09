@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"git.catkin.dev/tauraamui/tsv"
+	"git.catkin.dev/tauraamui/tsv/zone"
 )
 
 func vec(seed float64) []float32 {
@@ -67,7 +68,7 @@ func TestRoundTrip(t *testing.T) {
 
 	// Index: best per event, ranked, kinds filter, appends picked up.
 	x := &Index{Store: store, Model: ModelMobileCLIPS2}
-	hits, seen, err := x.Query([]string{"cam1"}, t0-time.Hour.Nanoseconds(), t0+time.Hour.Nanoseconds(), 0, vec(2), 10)
+	hits, seen, err := x.Query([]string{"cam1"}, t0-time.Hour.Nanoseconds(), t0+time.Hour.Nanoseconds(), 0, nil, vec(2), 10)
 	if err != nil || len(hits) != 2 || hits[0].Kind != tsv.KindVehicle || hits[0].JPEG != nil {
 		t.Fatalf("hits %+v %v", hits, err)
 	}
@@ -77,8 +78,103 @@ func TestRoundTrip(t *testing.T) {
 	c := a
 	c.TS, c.Vec = t0+1e9, vec(2) // a better crop of the person event
 	Append(path, c)
-	hits, _, _ = x.Query([]string{"cam1"}, t0-time.Hour.Nanoseconds(), t0+time.Hour.Nanoseconds(), tsv.KindPerson.Bit(), vec(2), 10)
+	hits, _, _ = x.Query([]string{"cam1"}, t0-time.Hour.Nanoseconds(), t0+time.Hour.Nanoseconds(), tsv.KindPerson.Bit(), nil, vec(2), 10)
 	if len(hits) != 1 || hits[0].TS != c.TS || hits[0].Similarity < 0.99 {
 		t.Errorf("after append: %+v", hits)
+	}
+
+	// where: only crops it accepts count, and the hit is the best of those.
+	left := func(_ string, r Record, _ []zone.Sample) Verdict {
+		if r.Box.X2 < 0.5 {
+			return Pass
+		}
+		return Fail
+	}
+	d := a
+	d.TS, d.Box, d.Vec = t0+2e9, Box{0.6, 0.2, 0.8, 0.9}, vec(2) // the best match, but on the right
+	Append(path, d)
+	hits, seen, _ = x.Query([]string{"cam1"}, t0-time.Hour.Nanoseconds(), t0+time.Hour.Nanoseconds(), tsv.KindPerson.Bit(), left, vec(2), 10)
+	if len(hits) != 1 || hits[0].TS != c.TS || seen.Crops != 2 {
+		t.Errorf("with where: %+v, searched %+v", hits, seen)
+	}
+	none := func(string, Record, []zone.Sample) Verdict { return Fail }
+	if hits, seen, _ = x.Query([]string{"cam1"}, 0, t0+time.Hour.Nanoseconds(), 0, none, vec(2), 10); len(hits) != 0 || seen.Crops != 0 {
+		t.Errorf("where refusing all: %+v %+v", hits, seen)
+	}
+}
+
+func TestPaths(t *testing.T) {
+	store := tsv.Store{Root: t.TempDir()}
+	h := time.Date(2026, 12, 7, 10, 0, 0, 0, time.UTC).UnixNano()
+	t0 := h + int64(59*time.Minute+58*time.Second) // the walk starts just before 11:00
+	ms := int64(time.Millisecond)
+	// A person walks left to right along y=0.8 at 5 fps, for 4 s.
+	var walk []zone.Sample
+	for i := 0; i <= 20; i++ {
+		walk = append(walk, zone.Sample{TS: t0 + int64(i)*200*ms, X: 0.05 + 0.045*float32(i), Y: 0.8})
+	}
+	p := Record{TS: t0, Event: t0, Kind: tsv.KindPerson, Model: ModelPath, Box: Box{0, 0.5, 1, 0.8}, Score: 0.9, Path: walk}
+	path10 := Path(store, "cam1", t0)
+	if err := Append(path10, p); err != nil {
+		t.Fatal(err)
+	}
+	f, _ := os.Open(path10)
+	var got []Record
+	Read(f, 0, false, func(r Record) error { got = append(got, r); return nil })
+	f.Close()
+	if len(got) != 1 || len(got[0].Path) != 21 || got[0].Vec != nil || got[0].JPEG != nil ||
+		got[0].Path[20].TS != walk[20].TS || math.Abs(float64(got[0].Path[20].X-0.95)) > 1e-4 {
+		t.Fatalf("path round trip: %+v", got)
+	}
+	for _, bad := range []Record{{Model: ModelPath, TS: t0}, {Model: ModelPath, TS: t0 + 1e9, Path: walk}} {
+		if _, err := bad.encode(); err == nil {
+			t.Errorf("bad path record encoded: %+v", bad.Path)
+		}
+	}
+
+	// Two crops in the next hour's sidecar (11:00): one of the walker, taken
+	// 100 ms off any sample (a later run sampled other frames), and one of
+	// someone else standing at the top, with no path.
+	walker := Record{TS: t0 + 2900*ms, Event: t0, Kind: tsv.KindPerson, Model: ModelMobileCLIPS2,
+		Box: Box{0.6, 0.5, 0.7, 0.81}, Vec: vec(1), JPEG: []byte("w")}
+	other := Record{TS: t0 + 3000*ms, Event: t0 + 1, Kind: tsv.KindPerson, Model: ModelMobileCLIPS2,
+		Box: Box{0.4, 0.1, 0.5, 0.3}, Vec: vec(1), JPEG: []byte("o")}
+	if Path(store, "cam1", walker.TS) == path10 {
+		t.Fatal("crops meant for the next hour's sidecar")
+	}
+	Append(Path(store, "cam1", walker.TS), walker, other)
+
+	drive := zone.Zone{Name: "drive", Poly: []zone.Point{{0.3, 0.5}, {0.7, 0.5}, {0.7, 1}, {0.3, 1}}}
+	top := zone.Zone{Name: "top", Poly: []zone.Point{{0, 0}, {1, 0}, {1, 0.4}, {0, 0.4}}}
+	x := &Index{Store: store, Model: ModelMobileCLIPS2}
+	q := func(z zone.Zone, how zone.How) ([]Hit, Searched) {
+		t.Helper()
+		hits, seen, err := x.Query([]string{"cam1"}, t0, t0+int64(time.Hour), 0,
+			ZoneFilter(map[string]zone.Zone{"cam1": z}, zone.Rule{How: how}), vec(1), 10)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return hits, seen
+	}
+	if hits, seen := q(drive, zone.Cross); len(hits) != 1 || string(hits[0].Record.JPEG) != "" || hits[0].TS != walker.TS || seen.Unchecked != 1 {
+		t.Errorf("crossed the drive: %+v, searched %+v", hits, seen)
+	}
+	// A crop outside the zone still counts when the path went through it.
+	narrow := zone.Zone{Name: "gate", Poly: []zone.Point{{0, 0.7}, {0.2, 0.7}, {0.2, 0.9}, {0, 0.9}}}
+	if hits, _ := q(narrow, zone.In); len(hits) != 1 || hits[0].TS != walker.TS {
+		t.Errorf("path in the gate, crop outside it: %+v", hits)
+	}
+	// No path: In falls back to the crop.
+	if hits, seen := q(top, zone.In); len(hits) != 1 || hits[0].Event != other.Event || seen.Unchecked != 0 {
+		t.Errorf("in the top, from the crop: %+v %+v", hits, seen)
+	}
+	if hits, seen := q(top, zone.Stay); len(hits) != 0 || seen.Unchecked != 1 {
+		t.Errorf("stay without a path: %+v %+v", hits, seen)
+	}
+	// Written again (-reanalyse) with a shorter path: the newer one wins.
+	p.Path = walk[:5]
+	Append(path10, p)
+	if hits, _ := q(drive, zone.Cross); len(hits) != 0 {
+		t.Errorf("old path still used: %+v", hits)
 	}
 }

@@ -87,11 +87,12 @@ See `format.go` for exact offsets.
 | `cmd/tsvd` | recorder daemon: RTSP → TSV, detector events, retention |
 | `cmd/tsvctl` | `query`, `at`, `export`, `live`, `serve`, `inspect`, `annotate`, `rm`, `search` |
 | `tsv/fmp4` | MP4 from H.264 access units, timed from the recorded timestamps, no re-encode: fragmented for streaming, or a regular file with the index first for downloads |
-| `tsv/web` | HTTP API and page behind `tsvctl serve`: a day's coverage and events, keyframe lookup, fMP4 video from any instant, and live video followed from the file being recorded; MP4 downloads (index first, exact length, no ffmpeg) and event thumbnails (ffmpeg, cached); the page has day and hour timelines, kind filters, an event list with thumbnails and downloads, and a live view; hiding and restoring events and bookmarks with notes, each logged with the Tailscale login that made it; installable as a phone app (PWA); search by description |
+| `tsv/web` | HTTP API and page behind `tsvctl serve`: a day's coverage and events, keyframe lookup, fMP4 video from any instant, and live video followed from the file being recorded; MP4 downloads (index first, exact length, no ffmpeg) and event thumbnails (ffmpeg, cached); the page has day and hour timelines, kind filters, an event list with thumbnails and downloads, and a live view; hiding and restoring events and bookmarks with notes, each logged with the Tailscale login that made it; installable as a phone app (PWA); search by description; zones drawn on the picture, to search within |
 | `tsv/detect` | YOLOX output decoding, NMS, a frame-to-frame tracker and the rules that turn tracks into events (pure Go) |
 | `cmd/tsvdetect` | offline detector: decodes stored motion events (ffmpeg, VAAPI), runs YOLOX-s via ONNX Runtime, annotates people, vehicles and animals, and embeds crops of them for search |
 | `tsv/search` | the search sidecars (`<HH>.vec` beside each hour file: vector + JPEG crop per record, append-only, CRC'd) and ranking (pure Go) |
 | `tsv/clip` | MobileCLIP-S2 image and text models via ONNX Runtime, CLIP's BPE tokenizer, crop preparation |
+| `tsv/zone` | named areas of a camera's picture (`<root>/<camera>/zones.json`), polygon tests (pure Go) |
 
 The format and recorder use no cgo and no third-party modules. `tsvdetect`
 and `tsvctl` use `github.com/yalue/onnxruntime_go` (pinned to v1.37.0, the
@@ -200,12 +201,66 @@ well. On the Ryzen 5 7640HS a crop costs about 100 ms on two threads.
 #   onnx/vision_model.onnx, onnx/text_model.onnx, tokenizer.json
 #   into ~/.local/share/tsvdetect/mobileclip_s2/
 tsvctl search -last 7d -n 10 -out /tmp/hits "person wearing a pink top"
+tsvctl search -zone drive "person carrying a parcel"
 ```
 
-Detector version 3 means "events and search crops" (version 2 cut square
-crops around the object, mostly background). Footage analysed by an older
-version gets only the crops (no events are written again: re-detecting a
-backlog merges events into longer reels and would leave near-duplicates).
+### Zones
+
+A zone is a named polygon on a camera's picture ("drive", "path"), drawn
+in the web page with **✎ Edit zones** (New zone, drag a box, then drag
+its corners into shape; a hollow dot on an edge adds a corner, a
+double-click on a corner removes it) and shown over the video with
+**▱ Zones**. They are kept per camera in `<root>/<camera>/zones.json` as
+fractions of the frame, so they fit both streams, and every save is in
+the audit log with who made it.
+
+Search can keep to a zone (the "Anywhere" menu, `zone=` in the API,
+`tsvctl search -zone`), judged on where each object **stood**: the bottom
+centre of its box, so a person on the pavement whose head overlaps the
+drive in the picture is not on the drive. With the object's path (version
+4) the whole of it counts, and the menu beside the zone says how:
+
+- **was in** (`how=in`): stood in it at least once;
+- **came into** (`enter`): seen outside it, then in it;
+- **crossed** (`cross`): came in and went out again, covering at least half
+  the zone in the direction travelled (coming onto the drive and going back
+  the same way, or clipping a corner, is not crossing); appearing or
+  vanishing at the edge of the picture counts as coming or going;
+- **stayed 10 s+ in** (`stay`, `stay=` seconds): in it that long altogether.
+
+Footage analysed before paths has only its three crops: "was in" uses
+them, the others leave it out and say how many sightings they could not
+check. Zones are applied when searching, never when detecting, so a new or
+redrawn zone covers everything already indexed.
+
+```sh
+tsvctl search -zone "front drive" -how cross "person walking"
+tsvctl search -zone "front door" -how stay -stay 30s "person"
+```
+
+The zone and the rule can also be written into the description: "person
+walking across my drive" searches people that crossed *front drive* for
+"person walking". A zone is named in full or by the end of its name if
+that is unambiguous ("drive", "door"), and the word before it says how:
+across, through, over or crossing for crossed; into, onto, entering or
+arriving for came into; on, in or at for was in, or stayed after a verb
+like parked, waiting, standing or loitering ("van parked on the road").
+A single kind of object in the words ("man", "van", "dog") becomes the
+kind filter. The menus and flags win over the words; the page says how it
+read the search, with a link to search the words as typed (`parse=0`,
+`tsvctl search -as-typed`).
+
+Detector version 4 means "events, search crops and paths": each kept
+object's path (where it stood in every analysed frame) goes in the same
+sidecar, for zones. Version 3 had no paths, version 2 cut square crops
+around the object, mostly background. Footage analysed by an older version
+gets only what it lacks: from 3 the paths, from 1 or 2 crops and paths (no
+events are written again: re-detecting a backlog merges events into longer
+reels and would leave near-duplicates). New motion events always come
+first; with `-follow`, a pass spends at most two minutes on older footage,
+newest first, so a backlog never delays new events. It reaches back as
+far as `-since`: run `tsvdetect -since 288h` once (with the service
+stopped) to give all 12 days paths, or let the service do the last 24 h.
 The web page shows a search box when `tsvctl serve` finds the model; the
 text model (about 250 MB) loads on the first search.
 

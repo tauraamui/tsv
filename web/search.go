@@ -10,6 +10,7 @@ import (
 
 	"git.catkin.dev/tauraamui/tsv"
 	"git.catkin.dev/tauraamui/tsv/search"
+	"git.catkin.dev/tauraamui/tsv/zone"
 )
 
 // Embedder turns text into a vector comparable with the crops tsvdetect
@@ -93,13 +94,59 @@ func (s *server) searchHandler(w http.ResponseWriter, r *http.Request) {
 	}
 	withHidden := q.Get("hidden") == "1"
 
+	// Read the description for a zone phrase ("across my drive") and a
+	// kind ("van"), unless parse=0. What the request sets itself wins.
+	zoneName, how := q.Get("zone"), q.Get("how")
+	understood := map[string]string{}
+	if q.Get("parse") != "0" {
+		names, err := zone.Names(s.store, cams)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		u := search.Understand(text, names)
+		text = u.Text
+		understood["text"] = u.Text
+		if zoneName == "" && u.Zone != "" {
+			zoneName, understood["zone"] = u.Zone, u.Zone
+			if how == "" {
+				how, understood["how"] = string(u.How), string(u.How)
+			}
+		}
+		if kinds == 0 && u.Kind != 0 {
+			kinds, understood["kind"] = u.Kind.Bit(), u.Kind.String()
+		}
+	}
+	var where search.Filter
+	rule, err := zone.ParseRule(how, q.Get("stay"))
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	if zoneName != "" {
+		zs, err := zone.Lookup(s.store, cams, zoneName)
+		if errors.Is(err, zone.ErrNoZone) {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		cams = cams[:0]
+		for c := range zs {
+			cams = append(cams, c)
+		}
+		where = search.ZoneFilter(zs, rule)
+	}
+
 	vec, err := s.embedder.Embed(search.Prompt(text))
 	if err != nil {
 		http.Error(w, "search: "+err.Error(), http.StatusServiceUnavailable)
 		return
 	}
 	// Hidden events are dropped after ranking, so ask for spares.
-	hits, seen, err := s.index.Query(cams, from, to, kinds, vec, limit*2)
+	hits, seen, err := s.index.Query(cams, from, to, kinds, where, vec, limit*2)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
@@ -124,7 +171,8 @@ func (s *server) searchHandler(w http.ResponseWriter, r *http.Request) {
 		out = append(out, res)
 	}
 	writeJSON(w, map[string]any{"results": out,
-		"searched": map[string]int64{"crops": int64(seen.Crops), "oldest": ms(seen.Oldest), "newest": ms(seen.Newest)}})
+		"searched": map[string]int64{"crops": int64(seen.Crops), "oldest": ms(seen.Oldest), "newest": ms(seen.Newest),
+			"unchecked": int64(seen.Unchecked)}, "understood": understood})
 }
 
 // eventAt finds the detector's event starting at start, shown or hidden.

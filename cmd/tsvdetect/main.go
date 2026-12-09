@@ -7,7 +7,8 @@
 // With a MobileCLIP model installed (-clip) it also crops the best few
 // frames of every object it keeps and stores their embeddings beside the
 // footage, so the web front end can search by description (see package
-// search).
+// search), and the object's path through the frame, so a search can keep
+// to what came into, crossed or stayed in a zone (see package zone).
 //
 //	tsvdetect -since 24h                 # analyse once, then exit
 //	tsvdetect -follow                    # keep up with new events
@@ -28,6 +29,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strconv"
 	"syscall"
 	"time"
@@ -40,13 +42,20 @@ import (
 // version is stored in each analysed motion event. Bump it when the model
 // or the rules change enough that old results should be redone. Version 2
 // added the search embeddings, version 3 crops them tight to the object
-// (2's square crops were mostly background); without them an event is
-// marked version 1, so a later run with the model installed goes back for
-// them. Events from version 1 on are never detected again, only cropped.
+// (2's square crops were mostly background), version 4 adds each object's
+// path. Without the search model an event is marked version 1, so a later
+// run with the model installed goes back for the rest. Events from
+// version 1 on are never written again: footage from 1 or 2 gets crops and
+// paths, from 3 only paths.
 const (
-	version       = 3
+	version       = 4
+	versionCrops  = 3
 	versionNoClip = 1
 )
+
+// upgradeBudget is how long a -follow pass spends bringing older footage
+// up to version before it looks for new events again.
+const upgradeBudget = 2 * time.Minute
 
 type config struct {
 	store     tsv.Store
@@ -63,6 +72,7 @@ type config struct {
 	dryRun    bool
 	verbose   bool
 	reanalyse bool
+	follow    bool
 	nativeW   int // the stream's size, from the last probe
 	nativeH   int
 	failed    map[string]int // reel -> failures, so one bad stretch cannot stall the rest
@@ -116,7 +126,7 @@ func main() {
 	p.MinScore = float32(*minScore)
 	c := &config{store: tsv.Store{Root: *root}, m: m, clip: cm, crops: *crops, p: p, fps: *fps, conf: float32(*conf),
 		width: min(*width, m.size), hwaccel: *hw, preroll: 3 * time.Second, dryRun: *dry, verbose: *verbose, reanalyse: *re,
-		failed: map[string]int{}}
+		follow: *follow, failed: map[string]int{}}
 	if *cam != "" {
 		c.cams = []string{*cam}
 	}
@@ -157,19 +167,35 @@ func (c *config) pass(ctx context.Context, from int64) (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	var todo []tsv.Clip
+	// New events first. Then older footage that an earlier version
+	// analysed, newest first (the likeliest to be searched); while
+	// following, only for upgradeBudget, so new events never wait behind a
+	// backlog.
+	var fresh, older []tsv.Clip
 	for _, cl := range clips {
-		if cl.Ongoing || cl.Annotated || (cl.Analysed >= c.version() && !c.reanalyse) {
-			continue
+		switch {
+		case cl.Ongoing || cl.Annotated || (cl.Analysed >= c.version() && !c.reanalyse):
+		case cl.Analysed == 0:
+			fresh = append(fresh, cl)
+		default:
+			older = append(older, cl)
 		}
-		todo = append(todo, cl)
 	}
 	// Overlapping motion events share footage: analyse each stretch once.
-	reels := tsv.MergeClips(todo, 2*time.Second)
+	reels := tsv.MergeClips(fresh, 2*time.Second)
+	upgrades := tsv.MergeClips(older, 2*time.Second)
+	sort.SliceStable(upgrades, func(i, j int) bool { return upgrades[i].From > upgrades[j].From })
+	newCount := len(reels)
+	reels = append(reels, upgrades...)
+	began := time.Now()
 	n := 0
 	var errs []error
-	for _, r := range reels {
+	for i, r := range reels {
 		if ctx.Err() != nil {
+			break
+		}
+		if i >= newCount && c.follow && time.Since(began) > upgradeBudget {
+			log.Printf("%d older reels still to bring up to version %d", len(reels)-i, c.version())
 			break
 		}
 		key := fmt.Sprintf("%s/%d", r.Camera, r.From)
@@ -202,8 +228,10 @@ func (c *config) reel(r tsv.Reel) error {
 	// itself (a backlog merges into longer reels, and the tracker sees
 	// more), leaving near-duplicate events.
 	embedOnly := c.clip != nil && !c.reanalyse
+	pathsOnly := embedOnly // the crops are there too
 	for _, cl := range r.Clips {
 		embedOnly = embedOnly && cl.Analysed >= versionNoClip
+		pathsOnly = pathsOnly && cl.Analysed >= versionCrops
 	}
 	began := time.Now()
 	tr, frames, stamps, err := c.analyse(r)
@@ -256,14 +284,23 @@ func (c *config) reel(r tsv.Reel) error {
 		if err != nil {
 			return err
 		}
-		crops := c.plan(tracks, events, stamps)
-		t := time.Now()
-		n, err := c.embed(r, crops, c.nativeW, c.nativeH)
-		if err != nil {
-			return fmt.Errorf("search crops: %w", err)
+		if !pathsOnly {
+			crops := c.plan(tracks, events, stamps)
+			t := time.Now()
+			n, err := c.embed(r, crops, c.nativeW, c.nativeH)
+			if err != nil {
+				return fmt.Errorf("search crops: %w", err)
+			}
+			if n > 0 {
+				log.Printf("%s: %s", label, clipTook(n, time.Since(t)))
+			}
 		}
-		if n > 0 {
-			log.Printf("%s: %s", label, clipTook(n, time.Since(t)))
+		n, err := c.paths(r.Camera, tracks, events)
+		if err != nil {
+			return fmt.Errorf("paths: %w", err)
+		}
+		if n > 0 && pathsOnly {
+			log.Printf("%s: %d paths added (%d frames in %v)", label, n, frames, took.Round(time.Millisecond))
 		}
 	}
 	for _, cl := range r.Clips {

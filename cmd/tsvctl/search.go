@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 	"text/tabwriter"
@@ -13,6 +14,7 @@ import (
 
 	"git.catkin.dev/tauraamui/tsv/clip"
 	"git.catkin.dev/tauraamui/tsv/search"
+	"git.catkin.dev/tauraamui/tsv/zone"
 )
 
 func defaultClipDir() string {
@@ -50,6 +52,10 @@ func cmdSearch(args []string) error {
 	var q queryFlags
 	q.register(fs)
 	n := fs.Int("n", 10, "results")
+	zoneName := fs.String("zone", "", "only objects that were in this zone (drawn in tsvctl serve's page)")
+	how := fs.String("how", "in", "with -zone: in, enter (came into), cross (crossed) or stay")
+	stay := fs.String("stay", "", "with -how stay: for at least this long (default 10s)")
+	asTyped := fs.Bool("as-typed", false, "search the whole description, without reading a zone phrase or kind from it")
 	out := fs.String("out", "", "write each result's crop here as a JPEG")
 	dir := fs.String("clip", defaultClipDir(), "MobileCLIP model directory")
 	lib := fs.String("ort", "/usr/lib/libonnxruntime.so", "ONNX Runtime shared library")
@@ -58,6 +64,9 @@ func cmdSearch(args []string) error {
 
 Ranks what the detector saw against a description, e.g.
   tsvctl search -last 7d "person wearing a pink top"
+  tsvctl search -zone drive "person carrying a parcel"
+  tsvctl search -zone drive -how cross "person walking"
+  tsvctl search "person walking across my drive"     (the same, read from the words)
 Only footage analysed by tsvdetect with its search model is covered.`)
 		fs.PrintDefaults()
 	}
@@ -84,17 +93,66 @@ Only footage analysed by tsvdetect with its search model is covered.`)
 			return err
 		}
 	}
+	// Read the description for a zone phrase and a kind; flags win.
+	howSet := false
+	fs.Visit(func(f *flag.Flag) { howSet = howSet || f.Name == "how" })
+	if !*asTyped {
+		names, err := zone.Names(store, cams)
+		if err != nil {
+			return err
+		}
+		u := search.Understand(text, names)
+		var took []string
+		if *zoneName == "" && u.Zone != "" {
+			*zoneName = u.Zone
+			if !howSet {
+				*how = string(u.How)
+			}
+			took = append(took, fmt.Sprintf("zone %q, how %s", u.Zone, *how))
+		}
+		if q.kind == "" && u.Kind != 0 { // no -kind given (Kinds is then every kind)
+			query.Kinds = u.Kind.Bit()
+			took = append(took, "kind "+u.Kind.String())
+		}
+		if len(took) > 0 {
+			text = u.Text
+			fmt.Fprintf(os.Stderr, "read as %q, %s (-as-typed to search the words as they are)\n", text, strings.Join(took, ", "))
+		}
+	}
+	var where search.Filter
+	if *zoneName != "" {
+		rule, err := zone.ParseRule(*how, *stay)
+		if err != nil {
+			return err
+		}
+		zs, err := zone.Lookup(store, cams, *zoneName)
+		if err != nil {
+			return err
+		}
+		cams = cams[:0]
+		for c := range zs {
+			cams = append(cams, c)
+		}
+		sort.Strings(cams)
+		where = search.ZoneFilter(zs, rule)
+	}
 	lt := &lazyText{dir: *dir, lib: *lib}
 	vec, err := lt.Embed(search.Prompt(text))
 	if err != nil {
 		return err
 	}
 	x := &search.Index{Store: store, Model: clip.Model}
-	hits, seen, err := x.Query(cams, query.From, query.To, query.Kinds, vec, *n)
+	hits, seen, err := x.Query(cams, query.From, query.To, query.Kinds, where, vec, *n)
 	if err != nil {
 		return err
 	}
 	if len(hits) == 0 {
+		if where != nil {
+			if seen.Unchecked > 0 {
+				return fmt.Errorf("nothing found; %d sightings had no path to check (none recorded for that object)", seen.Unchecked)
+			}
+			return errors.New("nothing seen in that zone in that range")
+		}
 		return errors.New("nothing indexed in that range (is tsvdetect running with its search model?)")
 	}
 	if *out != "" {
@@ -128,5 +186,8 @@ Only footage analysed by tsvdetect with its search model is covered.`)
 	}
 	fmt.Fprintf(os.Stderr, "searched %d crops seen %s to %s\n", seen.Crops,
 		local(seen.Oldest).Format("2006-01-02 15:04"), local(seen.Newest).Format("2006-01-02 15:04"))
+	if seen.Unchecked > 0 {
+		fmt.Fprintf(os.Stderr, "left out %d crops with no path to check (none recorded for that object)\n", seen.Unchecked)
+	}
 	return nil
 }

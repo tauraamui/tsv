@@ -26,11 +26,21 @@ import (
 	"time"
 
 	"git.catkin.dev/tauraamui/tsv"
+	"git.catkin.dev/tauraamui/tsv/zone"
 )
 
 // Model identifies the embedding model in each record; vectors from
 // different models cannot be compared.
 const ModelMobileCLIPS2 = 1
+
+// ModelPath marks a record that holds an object's path through the frame
+// (Record.Path) instead of a crop: no vector, no JPEG. It is laid out as a
+// crop record with both empty and the path after them, so a reader that
+// predates paths decodes it, sees a model it does not search, and skips it.
+const ModelPath = 0xFFFF
+
+// MaxPath is the most samples a path record holds.
+const MaxPath = 8192
 
 const magic = "TSVE"
 
@@ -47,6 +57,9 @@ type Record struct {
 	Score float32 // detector score
 	Vec   []float32
 	JPEG  []byte
+	// For ModelPath: where the object stood (the foot of its box), in time
+	// order. TS is the first sample's, Box covers every sighting.
+	Path []zone.Sample
 
 	// Set by Read: where the record starts in its file.
 	Offset int64
@@ -95,7 +108,11 @@ func f16(v uint16) float32 { return float32(v) / 65535 }
 // encode lays a record out; vectors are normalised and stored as int8
 // with one scale, which keeps dot products within about half a percent.
 func (r *Record) encode() ([]byte, error) {
-	if len(r.Vec) == 0 || len(r.Vec) > math.MaxUint16 {
+	path := r.Model == ModelPath
+	switch {
+	case path && (len(r.Vec) != 0 || len(r.JPEG) != 0 || len(r.Path) == 0 || len(r.Path) > MaxPath):
+		return nil, errors.New("search: bad path record")
+	case !path && (len(r.Vec) == 0 || len(r.Vec) > math.MaxUint16):
 		return nil, errors.New("search: bad vector length")
 	}
 	var b bytes.Buffer
@@ -107,7 +124,7 @@ func (r *Record) encode() ([]byte, error) {
 	w(r.Model)
 	w([5]uint16{u16(r.Box.X1), u16(r.Box.Y1), u16(r.Box.X2), u16(r.Box.Y2), u16(r.Score)})
 	v := Normalise(append([]float32(nil), r.Vec...))
-	var peak float32
+	peak := float32(0)
 	for _, x := range v {
 		peak = max(peak, float32(math.Abs(float64(x))))
 	}
@@ -124,6 +141,18 @@ func (r *Record) encode() ([]byte, error) {
 	b.Write(q)
 	w(uint32(len(r.JPEG)))
 	b.Write(r.JPEG)
+	if path {
+		// Samples as ms after TS and the foot in 1/65535ths of the frame.
+		w(uint16(len(r.Path)))
+		for _, p := range r.Path {
+			dt := (p.TS - r.TS) / int64(1e6)
+			if dt < 0 || dt > math.MaxUint32 {
+				return nil, errors.New("search: path out of order")
+			}
+			w(uint32(dt))
+			w([2]uint16{u16(p.X), u16(p.Y)})
+		}
+	}
 	body := b.Bytes()
 	out := make([]byte, 0, 8+len(body)+4)
 	out = append(out, magic...)
@@ -234,8 +263,25 @@ func decode(b []byte, noJPEG bool) (Record, error) {
 	if len(b) < 4+n {
 		return Record{}, errors.New("search: short crop")
 	}
-	if !noJPEG {
+	if !noJPEG && n > 0 {
 		r.JPEG = append([]byte(nil), b[4:4+n]...)
+	}
+	if r.Model == ModelPath {
+		b = b[4+n:]
+		if len(b) < 2 {
+			return Record{}, errors.New("search: short path")
+		}
+		k := int(le.Uint16(b))
+		b = b[2:]
+		if len(b) < 8*k {
+			return Record{}, errors.New("search: short path")
+		}
+		r.Path = make([]zone.Sample, k)
+		for i := range r.Path {
+			q := b[8*i:]
+			r.Path[i] = zone.Sample{TS: r.TS + int64(le.Uint32(q))*int64(1e6), X: f16(le.Uint16(q[4:])), Y: f16(le.Uint16(q[6:]))}
+		}
+		r.Vec = nil
 	}
 	return r, nil
 }

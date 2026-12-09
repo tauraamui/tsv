@@ -85,7 +85,21 @@
   .searching #results { display: block; }
   .results-head { display: flex; justify-content: space-between; align-items: center; padding: .3rem .6rem; color: var(--dim); font-size: 12px; border-bottom: 1px solid var(--line); }
   .results-head button { font-size: 12px; padding: 0 .4rem; }
+  .results-head button.astyped { border: 0; background: none; color: var(--accent); text-decoration: underline; padding: 0; }
   #results .events .thumb { aspect-ratio: 1; }
+  svg.zones { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+  svg.zones.editing { pointer-events: auto; touch-action: none; cursor: crosshair; }
+  svg.zones polygon { cursor: move; }
+  svg.zones .lbl { font: 600 12px system-ui, sans-serif; paint-order: stroke; stroke: rgba(0,0,0,.75); stroke-width: 3px; pointer-events: none; }
+  svg.zones .h { fill: #fff; stroke: #000; stroke-width: 1.5; cursor: grab; }
+  svg.zones .mid { fill: rgba(255,255,255,.3); stroke: #fff; stroke-width: 1; cursor: copy; }
+  #zonesBtn.on, #zoneEditBtn.on { border-color: var(--accent); color: var(--accent); }
+  #zoneEdit { display: none; flex-wrap: wrap; gap: .35rem; padding: 0 .6rem .5rem; justify-content: center; align-items: center; }
+  #zoneEdit.open { display: flex; }
+  #zoneName { width: 9rem; }
+  #zoneColor { width: 2.4rem; padding: .1rem; height: 2rem; }
+  #zoneHint { flex-basis: 100%; text-align: center; color: var(--dim); font-size: 12px; }
+  #qZone[hidden], #qHow[hidden] { display: none; }
   .badge { font-size: 11px; color: var(--dim); border: 1px solid var(--line); border-radius: 4px; padding: 0 .25rem; margin-left: .3rem; }
 </style>
 </head>
@@ -106,6 +120,7 @@
   <section class="left">
     <div class="player">
       <video id="v" controls muted playsinline></video>
+      <svg class="zones" id="zoneLayer" aria-label="Zones" preserveAspectRatio="none"></svg>
       <div class="clock" id="clock"></div>
     </div>
     <div class="nav">
@@ -119,6 +134,17 @@
       <button id="nextEv" title="Next event">event ⏭</button>
       <button id="clip" title="Download the minute around the playhead as MP4">⤓ Clip</button>
       <button id="mark" title="Bookmark this moment" hidden>★ Mark</button>
+      <button id="zonesBtn" title="Show this camera's zones on the picture" hidden>▱ Zones</button>
+      <button id="zoneEditBtn" title="Draw and change this camera's zones" hidden>✎ Edit zones</button>
+    </div>
+    <div id="zoneEdit">
+      <button type="button" id="zoneNew">+ New zone</button>
+      <input id="zoneName" maxlength="40" placeholder="Name, e.g. drive" aria-label="Zone name">
+      <input id="zoneColor" type="color" aria-label="Zone colour">
+      <button type="button" id="zoneDel">Delete zone</button>
+      <button type="button" id="zoneSave">Save</button>
+      <button type="button" id="zoneCancel">Cancel</button>
+      <span id="zoneHint"></span>
     </div>
     <form id="markForm" autocomplete="off">
       <input id="markNote" maxlength="500" placeholder="Note (optional), e.g. parcel delivered">
@@ -135,12 +161,16 @@
   </section>
   <aside>
     <form id="searchForm" autocomplete="off" hidden>
-      <input id="q" type="search" maxlength="200" placeholder="Search, e.g. person in a pink top" aria-label="Describe what to find">
+      <input id="q" type="search" maxlength="200" placeholder="Search, e.g. person walking across my drive" aria-label="Describe what to find">
       <select id="qRange" aria-label="How far back">
         <option value="1">24 h</option><option value="7" selected>7 days</option><option value="30">30 days</option><option value="0">All</option>
       </select>
       <select id="qKind" aria-label="Kind">
         <option value="">Any</option><option value="person">People</option><option value="vehicle">Vehicles</option><option value="animal">Animals</option>
+      </select>
+      <select id="qZone" aria-label="Where" hidden></select>
+      <select id="qHow" aria-label="How, in the zone" hidden>
+        <option value="in">was in</option><option value="enter">came into</option><option value="cross">crossed</option><option value="stay">stayed 10 s+ in</option>
       </select>
       <button type="submit">Find</button>
     </form>
@@ -190,6 +220,7 @@ const esc = s => String(s).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
 const visible = () => data.events.filter(e => !hidden.has(e.kind) && !e.hidden);
 
 async function loadDay(ms) {
+  loadZones();
   dayStart = midnight(ms);
   $("day").value = dayInput(dayStart);
   const r = await fetch(`api/day?cam=${encodeURIComponent(cam())}&from=${dayStart}&to=${addDays(dayStart, 1)}${$("showHidden").checked ? "&hidden=1" : ""}`);
@@ -203,6 +234,7 @@ async function loadDay(ms) {
 
 async function play(ms) {
   stopLive();
+  loadZones();
   status.textContent = "";
   const r = await fetch(`api/at?cam=${encodeURIComponent(cam())}&t=${Math.round(ms)}`);
   if (!r.ok) { status.textContent = (await r.text()).trim() + " (" + new Date(ms).toLocaleString() + ")"; return; }
@@ -316,14 +348,24 @@ async function setHidden(e, hide) {
 // Search by description: the detector's crops, best match first, one per
 // event. The day list comes back with "Back to the day".
 const longDate = ms => new Date(ms).toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short" });
-$("searchForm").onsubmit = async ev => {
-  ev.preventDefault();
+// The server reads the words for a zone phrase ("across my drive") and a
+// kind ("van") unless parse is false; the header says what it took, with
+// a way to search the words as typed instead.
+const HOW_TEXT = { in: "was in", enter: "came into", cross: "crossed", stay: "stayed 10 s+ in" };
+const KIND_TEXT = { person: "people", vehicle: "vehicles", animal: "animals" };
+$("searchForm").onsubmit = ev => { ev.preventDefault(); runSearch(true); };
+async function runSearch(parse) {
   const q = $("q").value.trim();
   if (!q) return;
   const days = Number($("qRange").value);
   let url = `api/search?q=${encodeURIComponent(q)}&limit=40`;
   if (days) url += `&from=${Date.now() - days * 24 * HOUR}`;
   if ($("qKind").value) url += `&kind=${$("qKind").value}`;
+  const zq = $("qZone").value, how = $("qHow");
+  if (zq) url += `&zone=${encodeURIComponent(zq)}&how=${how.value}`;
+  if (!parse) url += "&parse=0";
+  let where = zq ? ` that ${how.options[how.selectedIndex].text} ${zq}` : "";
+  focusZone = zq; drawZones();
   if ($("showHidden").checked) url += "&hidden=1";
   document.querySelector("aside").classList.add("searching");
   const ul = $("resultList"); ul.replaceChildren();
@@ -334,9 +376,21 @@ $("searchForm").onsubmit = async ev => {
     if (!r.ok) throw new Error((await r.text()).trim());
     var body = await r.json(); res = body.results;
   } catch (err) { $("resultsText").textContent = "Search failed: " + err.message; return; }
-  const sc = body.searched;
+  const sc = body.searched, u = body.understood || {};
+  const took = !!(u.zone || u.kind);
+  if (u.zone) { where = ` that ${HOW_TEXT[u.how] || u.how} ${u.zone}`; focusZone = u.zone; drawZones(); }
+  const what = took ? `“${u.text}”${u.kind ? ` · ${KIND_TEXT[u.kind] || u.kind}` : ""}` : `“${q}”`;
+  if (took && !u.zone && zq) where = ` that ${how.options[how.selectedIndex].text} ${zq}`;
   const span = sc.crops ? ` · ${sc.crops} sightings, ${longDate(sc.oldest)} ${hhmmss(sc.oldest).slice(0, 5)} – ${longDate(sc.newest)} ${hhmmss(sc.newest).slice(0, 5)}` : " · nothing indexed in that range yet";
-  $("resultsText").textContent = (res.length ? `Best matches for “${q}”` : `Nothing found for “${q}”`) + span;
+  $("resultsText").textContent = (res.length ? `Best matches for ${what}` : `Nothing found for ${what}`) + where + span +
+    (sc.unchecked ? ` · ${sc.unchecked} sightings could not be checked (no path recorded)` : "");
+  if (took) {
+    const b = document.createElement("button");
+    b.type = "button"; b.className = "astyped"; b.textContent = "Search the words as typed";
+    b.title = "Search the whole description, without reading a zone or kind from it";
+    b.onclick = () => runSearch(false);
+    $("resultsText").append(" · ", b);
+  }
   for (const x of res) {
     const e = x.event;
     const li = document.createElement("li");
@@ -354,8 +408,8 @@ $("searchForm").onsubmit = async ev => {
     };
     ul.append(li);
   }
-};
-$("closeSearch").onclick = () => { document.querySelector("aside").classList.remove("searching"); $("q").value = ""; };
+}
+$("closeSearch").onclick = () => { document.querySelector("aside").classList.remove("searching"); $("q").value = ""; focusZone = ""; drawZones(); };
 const cams = () => [...$("cam").options].map(o => o.value);
 
 // Bookmark the instant on screen (in live view: now), with an optional note.
@@ -436,6 +490,7 @@ function stopLive() {
 }
 async function goLive() {
   stopLive();
+  loadZones();
   const me = live = { ctrl: new AbortController(), follow: true };
   $("live").classList.add("on");
   const again = (msg, wait) => {
@@ -540,6 +595,201 @@ document.addEventListener("visibilitychange", () => {
   else if (dayStart === midnight(Date.now())) loadDay(dayStart);
 });
 
+// Zones: named areas of the picture (see package zone), drawn over the
+// video in frame coordinates (0..1 from the top left). Search can keep to
+// one: what was seen with its feet inside it.
+let zones = [];        // the camera's saved zones
+let zoneCam = null;    // camera they belong to
+let showZones = localStorage.getItem("tsv.zones") === "1";
+let focusZone = "";    // the zone a search kept to: drawn while its results are open
+let edit = null;       // { cam, zones, sel, drawing, drag } while editing
+const zl = $("zoneLayer");
+const PALETTE = ["#e8a33d", "#4dabf7", "#8bd17c", "#f783ac", "#b197fc", "#ffd43b"];
+const zoneColor = (z, i) => z.color || PALETTE[i % PALETTE.length];
+
+async function loadZones() {
+  const c = cam();
+  if (!c || zoneCam === c) return;
+  zoneCam = c;
+  if (edit && edit.cam !== c) closeEdit();
+  let z = [];
+  try { const r = await fetch(`api/zones?cam=${encodeURIComponent(c)}`); if (r.ok) z = (await r.json()).zones; } catch {}
+  if (zoneCam !== c) return;
+  zones = z; renderZoneSelect(); drawZones();
+}
+function renderZoneSelect() {
+  const s = $("qZone"), was = s.value;
+  s.replaceChildren(new Option("Anywhere", ""));
+  for (const z of zones) s.add(new Option("In " + z.name, z.name));
+  s.value = zones.some(z => z.name === was) ? was : "";
+  s.hidden = !zones.length;
+  $("qHow").hidden = !s.value;
+  $("zonesBtn").hidden = !zones.length;
+}
+
+$("qZone").onchange = () => { $("qHow").hidden = !$("qZone").value; };
+
+// Where the picture sits inside the <video> box: it is letterboxed
+// (object-fit: contain) whenever the box's shape differs from the frame's.
+function frameRect() {
+  const W = v.clientWidth, H = v.clientHeight, vw = v.videoWidth, vh = v.videoHeight;
+  if (!vw || !vh || !W || !H) return null;
+  const s = Math.min(W / vw, H / vh), w = vw * s, h = vh * s;
+  return { x: (W - w) / 2, y: (H - h) / 2, w, h };
+}
+
+function drawZones() {
+  const list = edit ? edit.zones : showZones ? zones : zones.filter(z => focusZone && z.name.toLowerCase() === focusZone.toLowerCase());
+  zl.replaceChildren();
+  zl.classList.toggle("editing", !!edit);
+  const f = frameRect();
+  if (!f || !list.length) return;
+  zl.setAttribute("viewBox", `0 0 ${v.clientWidth} ${v.clientHeight}`);
+  const px = p => [f.x + p[0] * f.w, f.y + p[1] * f.h];
+  const el = (tag, attrs) => {
+    const e = document.createElementNS(SVGNS, tag);
+    for (const k in attrs) e.setAttribute(k, attrs[k]);
+    zl.append(e); return e;
+  };
+  list.forEach((z, i) => {
+    const pts = z.poly.map(px), col = zoneColor(z, i), sel = edit && edit.sel === i;
+    el("polygon", { points: pts.map(p => p.join(",")).join(" "), fill: col, "fill-opacity": sel ? .3 : .15,
+      stroke: col, "stroke-width": sel ? 3 : 2, "stroke-linejoin": "round", "data-z": i });
+    const top = pts.reduce((a, p) => p[1] < a[1] || (p[1] === a[1] && p[0] < a[0]) ? p : a);
+    el("text", { x: top[0] + 4, y: Math.max(top[1] - 6, 14), fill: col, class: "lbl" }).textContent = z.name;
+  });
+  const z = edit && list[edit.sel];
+  if (!z) return;
+  const pts = z.poly.map(px), r = matchMedia("(pointer: coarse)").matches ? 11 : 6;
+  if (z.poly.length < 64) pts.forEach((p, j) => {
+    const q = pts[(j + 1) % pts.length];
+    el("circle", { cx: (p[0] + q[0]) / 2, cy: (p[1] + q[1]) / 2, r: r * .7, class: "mid", "data-z": edit.sel, "data-m": j });
+  });
+  pts.forEach((p, j) => el("circle", { cx: p[0], cy: p[1], r, class: "h", "data-z": edit.sel, "data-v": j }));
+}
+v.addEventListener("loadedmetadata", drawZones);
+v.addEventListener("resize", drawZones); // the stream's size changed
+new ResizeObserver(drawZones).observe(v); // the box did (window, scrollbars, the editor opening)
+
+$("zonesBtn").onclick = () => {
+  showZones = !showZones;
+  localStorage.setItem("tsv.zones", showZones ? "1" : "0");
+  $("zonesBtn").classList.toggle("on", showZones);
+  drawZones();
+};
+
+// Editing: "New zone", then drag a box on the picture; drag its corners
+// into shape, drag a hollow midpoint to add a corner, double-click a
+// corner to remove it, drag inside to move the whole zone. Nothing is
+// stored until Save.
+function syncEditor() {
+  const z = edit && edit.zones[edit.sel];
+  $("zoneName").disabled = $("zoneColor").disabled = $("zoneDel").disabled = !z;
+  $("zoneName").value = z ? z.name : "";
+  $("zoneColor").value = z ? zoneColor(z, edit.sel) : "#ffffff";
+  $("zoneHint").textContent = !edit ? "" :
+    edit.drawing ? "Drag on the picture to draw the new zone, then shape it" :
+    z ? "Drag corners to shape it · drag a hollow dot to add a corner · double-click a corner to remove it · drag inside to move it" :
+    edit.zones.length ? "Tap a zone to change it, or add one" : "Add a zone, e.g. the drive";
+}
+function closeEdit() {
+  edit = null;
+  $("zoneEdit").classList.remove("open"); $("zoneEditBtn").classList.remove("on");
+  drawZones();
+}
+$("zoneEditBtn").onclick = () => {
+  if (edit) { closeEdit(); return; }
+  edit = { cam: cam(), zones: zones.map(z => ({ ...z, poly: z.poly.map(p => [...p]) })), sel: -1, drawing: false, drag: null };
+  $("zoneEdit").classList.add("open"); $("zoneEditBtn").classList.add("on");
+  if (!zones.length) newZone();
+  if (!v.videoWidth && !live) play(Date.now() - 60e3); // something to draw on
+  syncEditor(); drawZones();
+};
+function newZone() {
+  let n = 1;
+  while (edit.zones.some(z => z.name.toLowerCase() === `zone ${n}`)) n++;
+  const used = edit.zones.map((z, i) => zoneColor(z, i));
+  edit.drawing = { name: `zone ${n}`, color: PALETTE.find(c => !used.includes(c)) || PALETTE[edit.zones.length % PALETTE.length] };
+  edit.sel = -1;
+}
+$("zoneNew").onclick = () => { if (edit.zones.length >= 16) { status.textContent = "At most 16 zones"; return; } newZone(); syncEditor(); drawZones(); };
+$("zoneName").oninput = () => { const z = edit && edit.zones[edit.sel]; if (z) { z.name = $("zoneName").value; drawZones(); } };
+$("zoneColor").oninput = () => { const z = edit && edit.zones[edit.sel]; if (z) { z.color = $("zoneColor").value; drawZones(); } };
+$("zoneDel").onclick = () => { if (edit && edit.zones[edit.sel]) { edit.zones.splice(edit.sel, 1); edit.sel = -1; syncEditor(); drawZones(); } };
+$("zoneCancel").onclick = closeEdit;
+$("zoneSave").onclick = async () => {
+  const body = { cam: edit.cam, zones: edit.zones.map((z, i) => ({ name: z.name.trim(), color: zoneColor(z, i),
+    poly: z.poly.map(p => p.map(c => Math.round(c * 1e4) / 1e4)) })) };
+  let r;
+  try { r = await post("api/zones", body); } catch (err) { status.textContent = "Zones: " + err.message; return; }
+  if (zoneCam === body.cam) { zones = r.zones; renderZoneSelect(); }
+  closeEdit();
+  status.textContent = "";
+  toast(`Zones saved for ${body.cam}`);
+};
+
+function normAt(ev) {
+  const f = frameRect(), b = zl.getBoundingClientRect(), c = x => Math.min(1, Math.max(0, x));
+  return [c((ev.clientX - b.left - f.x) / f.w), c((ev.clientY - b.top - f.y) / f.h)];
+}
+zl.addEventListener("pointerdown", ev => {
+  if (!edit || !frameRect()) return;
+  ev.preventDefault();
+  const p = normAt(ev), d = ev.target.dataset;
+  if (edit.drawing) {
+    edit.zones.push({ ...edit.drawing, poly: [[...p], [...p], [...p], [...p]] });
+    edit.sel = edit.zones.length - 1; edit.drawing = false;
+    edit.drag = { kind: "box", from: p };
+  } else if (d.v !== undefined) {
+    edit.sel = +d.z; edit.drag = { kind: "vertex", j: +d.v };
+  } else if (d.m !== undefined) {
+    edit.zones[+d.z].poly.splice(+d.m + 1, 0, p);
+    edit.drag = { kind: "vertex", j: +d.m + 1 };
+  } else if (d.z !== undefined) {
+    edit.sel = +d.z;
+    edit.drag = { kind: "move", from: p, orig: edit.zones[+d.z].poly.map(q => [...q]) };
+  } else edit.sel = -1;
+  if (edit.drag) zl.setPointerCapture(ev.pointerId);
+  syncEditor(); drawZones();
+});
+zl.addEventListener("pointermove", ev => {
+  if (!edit || !edit.drag || !frameRect()) return;
+  const p = normAt(ev), g = edit.drag, z = edit.zones[edit.sel];
+  if (g.kind === "vertex") z.poly[g.j] = p;
+  else if (g.kind === "box") {
+    const [x0, y0] = g.from, [x1, y1] = p;
+    z.poly = [[x0, y0], [x1, y0], [x1, y1], [x0, y1]];
+  } else {
+    // Move the whole zone, stopping at the edges of the frame.
+    const xs = g.orig.map(q => q[0]), ys = g.orig.map(q => q[1]);
+    const dx = Math.min(Math.max(p[0] - g.from[0], -Math.min(...xs)), 1 - Math.max(...xs));
+    const dy = Math.min(Math.max(p[1] - g.from[1], -Math.min(...ys)), 1 - Math.max(...ys));
+    z.poly = g.orig.map(q => [q[0] + dx, q[1] + dy]);
+  }
+  drawZones();
+});
+function endDrag() {
+  if (!edit || !edit.drag) return;
+  const z = edit.zones[edit.sel];
+  if (edit.drag.kind === "box" && z) {
+    const [a, , c] = z.poly;
+    if (Math.abs(c[0] - a[0]) * Math.abs(c[1] - a[1]) < 1e-3) { // a tap, not a box: try again
+      edit.drawing = { name: z.name, color: z.color };
+      edit.zones.splice(edit.sel, 1); edit.sel = -1;
+    }
+  }
+  edit.drag = null;
+  syncEditor(); drawZones();
+}
+zl.addEventListener("pointerup", endDrag);
+zl.addEventListener("pointercancel", endDrag);
+zl.addEventListener("dblclick", ev => {
+  const d = ev.target.dataset;
+  if (!edit || d.v === undefined) return;
+  const z = edit.zones[+d.z];
+  if (z.poly.length > 3) { z.poly.splice(+d.v, 1); drawZones(); }
+});
+
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
 
 (async () => {
@@ -551,6 +801,8 @@ if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catc
   }
   $("who").textContent = me.canWrite ? me.name : `${me.name} (view only)`;
   $("mark").hidden = !me.canWrite;
+  $("zoneEditBtn").hidden = !me.canWrite;
+  $("zonesBtn").classList.toggle("on", showZones);
   $("searchForm").hidden = !me.search;
   const cams = await (await fetch("api/cameras")).json();
   for (const c of cams) $("cam").add(new Option(c, c));

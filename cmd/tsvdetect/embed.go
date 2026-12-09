@@ -16,6 +16,7 @@ import (
 	"git.catkin.dev/tauraamui/tsv/clip"
 	"git.catkin.dev/tauraamui/tsv/detect"
 	"git.catkin.dev/tauraamui/tsv/search"
+	"git.catkin.dev/tauraamui/tsv/zone"
 )
 
 // crop is one sighting to embed.
@@ -27,24 +28,30 @@ type crop struct {
 	box   detect.Box
 }
 
-// plan picks the frames to embed for the kept tracks and ties each to the
-// detector event of its kind it overlaps most (events holds the reel's
-// annotated events, already written).
+// eventOf is the detector event of the track's kind it overlaps most
+// (events holds the reel's annotated events, already written), 0 if none.
+func eventOf(tr *detect.Track, events []tsv.Clip) int64 {
+	var event, most int64
+	for _, ev := range events {
+		if ev.Kind != tr.Kind || !ev.Annotated {
+			continue
+		}
+		if o := min(ev.End, tr.Last) - max(ev.Start, tr.First); o >= 0 && (event == 0 || o > most) {
+			event, most = ev.Start, o
+		}
+	}
+	return event
+}
+
+// plan picks the frames to embed for the kept tracks and ties each to its
+// event.
 func (c *config) plan(tracks []*detect.Track, events []tsv.Clip, stamps []int64) []crop {
 	var out []crop
 	for _, tr := range tracks {
 		if ok, _ := c.p.Keep(tr); !ok {
 			continue
 		}
-		var event, most int64
-		for _, ev := range events {
-			if ev.Kind != tr.Kind || !ev.Annotated {
-				continue
-			}
-			if o := min(ev.End, tr.Last) - max(ev.Start, tr.First); o >= 0 && (event == 0 || o > most) {
-				event, most = ev.Start, o
-			}
-		}
+		event := eventOf(tr, events)
 		for _, s := range tr.Picks(c.crops) {
 			i := sort.Search(len(stamps), func(i int) bool { return stamps[i] >= s.TS })
 			if i == len(stamps) || stamps[i] != s.TS {
@@ -172,4 +179,43 @@ func (c *config) embed(r tsv.Reel, crops []crop, w, h int) (int, error) {
 // clipTook formats the embedding time for the log.
 func clipTook(n int, d time.Duration) string {
 	return fmt.Sprintf("%d crops in %v", n, d.Round(time.Millisecond))
+}
+
+// paths appends the path of every kept track (where it stood in each frame
+// it was seen in) to the sidecar of the hour it was first seen in, so
+// searches can tell where an object went, not just where it was in the
+// crops (see search.ModelPath). Returns how many it wrote.
+func (c *config) paths(cam string, tracks []*detect.Track, events []tsv.Clip) (int, error) {
+	byHour := map[string][]search.Record{}
+	var order []string
+	for _, tr := range tracks {
+		if ok, _ := c.p.Keep(tr); !ok {
+			continue
+		}
+		seen := tr.Sightings()
+		if len(seen) > search.MaxPath {
+			seen = seen[:search.MaxPath]
+		}
+		rec := search.Record{TS: seen[0].TS, Event: eventOf(tr, events), Kind: tr.Kind, Model: search.ModelPath,
+			Box: search.Box{X1: 1, Y1: 1}, Score: tr.Best}
+		for _, s := range seen {
+			x, y := zone.Foot(s.Box.X1, s.Box.Y1, s.Box.X2, s.Box.Y2)
+			rec.Path = append(rec.Path, zone.Sample{TS: s.TS, X: x, Y: y})
+			rec.Box.X1, rec.Box.Y1 = min(rec.Box.X1, s.Box.X1), min(rec.Box.Y1, s.Box.Y1)
+			rec.Box.X2, rec.Box.Y2 = max(rec.Box.X2, s.Box.X2), max(rec.Box.Y2, s.Box.Y2)
+		}
+		p := search.Path(c.store, cam, rec.TS)
+		if _, ok := byHour[p]; !ok {
+			order = append(order, p)
+		}
+		byHour[p] = append(byHour[p], rec)
+	}
+	n := 0
+	for _, p := range order {
+		if err := search.Append(p, byHour[p]...); err != nil {
+			return n, err
+		}
+		n += len(byHour[p])
+	}
+	return n, nil
 }
