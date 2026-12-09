@@ -2,6 +2,7 @@ package web
 
 import (
 	"log"
+	"math"
 	"net/http"
 	"strings"
 	"time"
@@ -127,4 +128,60 @@ func (ig *ignorer) ignored(c tsv.Clip) bool {
 		}
 	}
 	return len(objs) > 0
+}
+
+// MaxPaths is the longest span /api/paths covers in one call.
+const MaxPaths = time.Hour
+
+// paths (GET /api/paths?cam=&from=&to=) lists the paths of the objects
+// seen between from and to, for the page to draw over the video.
+func (s *server) paths(w http.ResponseWriter, r *http.Request) {
+	cam, err := s.camera(r)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	from, err := msParam(r, "from")
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	to, err := msParam(r, "to")
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	if to <= from || to-from > int64(MaxPaths) {
+		http.Error(w, "to must be after from, at most an hour on", http.StatusBadRequest)
+		return
+	}
+	zs, err := zone.Load(s.store, cam)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	ps, err := s.index.Paths(cam, from, to)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	type path struct {
+		Kind    string       `json:"kind"`
+		Event   int64        `json:"event,omitempty"`
+		Ignored bool         `json:"ignored,omitempty"`
+		Pts     [][3]float64 `json:"pts"`
+	}
+	round := func(f float32) float64 { return math.Round(float64(f)*1e3) / 1e3 }
+	out := make([]path, 0, len(ps))
+	for _, p := range ps {
+		q := path{Kind: p.Kind.String(), Ignored: zone.Ignorable(zs, p.Path), Pts: make([][3]float64, len(p.Path))}
+		if p.Event != 0 {
+			q.Event = ms(p.Event)
+		}
+		for i, x := range p.Path {
+			q.Pts[i] = [3]float64{float64(ms(x.TS)), round(x.X), round(x.Y)}
+		}
+		out = append(out, q)
+	}
+	writeJSON(w, map[string]any{"paths": out})
 }

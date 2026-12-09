@@ -35,6 +35,10 @@
 //	GET /api/zones?cam=               {"zones": [{"name", "poly": [[x, y], ...], "color"}, ...]}
 //	                                  (x, y: 0..1 of the frame from its top left; see package zone)
 //	POST /api/zones {"cam", "zones"}  replace the camera's zones
+//	GET /api/paths?cam=&from=&to=     {"paths": [{"kind", "event", "ignored", "pts": [[t, x, y], ...]}]}:
+//	                                  how each object the detector followed moved, those seen
+//	                                  between from and to (at most an hour apart); t in Unix ms,
+//	                                  x, y where its feet were (as for zones)
 //	GET /crop?cam=&t=&o=              a search result's JPEG
 //
 // /api/day?...&hidden=1 also lists hidden events, flagged "hidden". Events
@@ -113,6 +117,7 @@ func Handler(store tsv.Store, opts Options) http.Handler {
 	mux.HandleFunc("GET /crop", s.crop)
 	mux.HandleFunc("GET /api/zones", s.zones)
 	mux.HandleFunc("POST /api/zones", s.saveZones)
+	mux.HandleFunc("GET /api/paths", s.paths)
 	sub, _ := fs.Sub(static, "static")
 	mux.Handle("GET /", http.FileServerFS(sub))
 	return mux
@@ -136,6 +141,12 @@ func writeJSON(w http.ResponseWriter, v any) {
 }
 
 func ms(ns int64) int64 { return ns / int64(time.Millisecond) }
+
+// wholeMS takes a time the page gave in milliseconds to the end of that
+// millisecond. Times sent out are cut down to the millisecond, so a
+// keyframe comes back as a moment just before itself: "the keyframe at or
+// before" it would otherwise be the one before (two seconds early on cam1).
+func wholeMS(ns int64) int64 { return ns + int64(time.Millisecond) - 1 }
 
 // param reads a required query parameter.
 func param(r *http.Request, name string) (string, error) {
@@ -201,7 +212,7 @@ func (s *server) at(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	pos, err := s.store.At(cam, t)
+	pos, err := s.store.At(cam, wholeMS(t))
 	if err != nil {
 		http.Error(w, "no footage at that time", http.StatusNotFound)
 		return
@@ -246,7 +257,7 @@ func (s *server) video(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "to must be after from", http.StatusBadRequest)
 		return
 	}
-	pos, err := s.store.At(cam, from)
+	pos, err := s.store.At(cam, wholeMS(from))
 	if err != nil {
 		http.Error(w, "no footage at that time", http.StatusNotFound)
 		return
@@ -256,7 +267,7 @@ func (s *server) video(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("X-TSV-Start", strconv.FormatInt(ms(pos.KeyTS), 10))
 	mx := fmp4.NewMuxer(flushWriter{w, http.NewResponseController(w)}, nil)
 	ctx := r.Context()
-	_, err = s.store.Frames(cam, from, to, func(rec tsv.Record) error {
+	_, err = s.store.Frames(cam, wholeMS(from), to, func(rec tsv.Record) error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}

@@ -249,6 +249,13 @@ zone ("car crossing the road") still finds them. On cam1 with the road
 marked, about half the vehicle events (124 of 241 over 5–8 Dec) and a tenth
 of the motion events drop out.
 
+**〰 Paths** draws how each object the detector followed moved, over the
+video as it plays: solid where it has been, dotted where it goes next,
+a dot on its feet. The object behind a search result, and those of the
+detector event being played, are drawn bold even with Paths off, from a
+few seconds before they appear. The page gets them from
+`/api/paths?cam=&from=&to=`.
+
 The zone and the rule can also be written into the description: "person
 walking across my drive" searches people that crossed *front drive* for
 "person walking". A zone is named in full or by the end of its name if

@@ -2,6 +2,7 @@ package web
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -178,5 +179,33 @@ func TestZones(t *testing.T) {
 	json.Unmarshal(get(t, h, "/api/search?q=pink&ignored=1").Body.Bytes(), &r)
 	if len(r.Results) != 2 || r.Results[0].Event.Start != b/1e6 {
 		t.Errorf("without zone %+v", r.Results)
+	}
+
+	// Both paths, for drawing: times in ms, the pavement walker flagged.
+	var rp struct {
+		Paths []struct {
+			Kind    string
+			Event   int64
+			Ignored bool
+			Pts     [][3]float64
+		}
+	}
+	lo, hi := min(a, b)/1e6-1000, max(a, b)/1e6+5000
+	if w := get(t, h, fmt.Sprintf("/api/paths?cam=cam1&from=%d&to=%d", lo, hi)); w.Code != 200 {
+		t.Fatalf("paths: %d %s", w.Code, w.Body.String())
+	} else {
+		json.Unmarshal(w.Body.Bytes(), &rp)
+	}
+	if len(rp.Paths) != 2 {
+		t.Fatalf("paths: %+v", rp.Paths)
+	}
+	for _, p := range rp.Paths {
+		pave := p.Event == b/1e6
+		if p.Kind != "person" || p.Ignored != pave || int64(p.Pts[0][0]) != p.Event || len(p.Pts) != map[bool]int{true: 9, false: 7}[pave] {
+			t.Errorf("path %+v", p)
+		}
+	}
+	if w := get(t, h, fmt.Sprintf("/api/paths?cam=cam1&from=%d&to=%d", lo, lo+2*3600e3)); w.Code != http.StatusBadRequest {
+		t.Errorf("two hours of paths: %d", w.Code)
 	}
 }

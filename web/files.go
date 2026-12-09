@@ -44,7 +44,7 @@ func (s *server) download(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	f := fmp4.NewFile(nil)
-	if _, err := s.store.Frames(cam, from, to, func(rec tsv.Record) error {
+	if _, err := s.store.Frames(cam, wholeMS(from), to, func(rec tsv.Record) error {
 		return f.Add(rec.TS, rec.Key(), rec.Payload)
 	}); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
@@ -67,7 +67,7 @@ func (s *server) download(w http.ResponseWriter, r *http.Request) {
 	}
 	sent := int64(len(head))
 	ctx := r.Context()
-	_, err = s.store.Frames(cam, from, to, func(rec tsv.Record) error {
+	_, err = s.store.Frames(cam, wholeMS(from), to, func(rec tsv.Record) error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
@@ -101,7 +101,7 @@ func (s *server) thumb(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	pos, err := s.store.At(cam, t)
+	pos, err := s.store.At(cam, wholeMS(t))
 	if err != nil {
 		http.Error(w, "no footage at that time", http.StatusNotFound)
 		return

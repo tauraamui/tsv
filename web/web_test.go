@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"testing"
 	"time"
 
@@ -156,5 +157,37 @@ func TestPWA(t *testing.T) {
 		if w := get(t, h, "/"+ic.Src); w.Code != 200 || w.Body.Len() == 0 {
 			t.Errorf("%s: %d", ic.Src, w.Code)
 		}
+	}
+}
+
+// Keyframes rarely fall on a whole millisecond, and the page sends back the
+// millisecond times it was given: asking from a keyframe's must start at
+// that keyframe, not the one before.
+func TestKeyframeMS(t *testing.T) {
+	s := tsv.Store{Root: t.TempDir()}
+	r := &tsv.Recorder{Store: s, Camera: "cam1", Codec: tsv.CodecH264, Extradata: annexB(sps, pps)}
+	stamp := func(i int) int64 { return t0.UnixNano() + int64(i)*33366700 + 400000 } // 29.97 fps, 0.4 ms in
+	for i := 0; i < 300; i++ {
+		flags, au := uint8(0), annexB([]byte{0x41, byte(i)})
+		if i%60 == 0 {
+			flags, au = tsv.FlagKey, annexB(sps, pps, []byte{0x65, byte(i)})
+		}
+		if err := r.WriteFrame(flags, stamp(i), au); err != nil && err != tsv.ErrNeedKey {
+			t.Fatal(err)
+		}
+	}
+	if err := r.Close(); err != nil {
+		t.Fatal(err)
+	}
+	h := Handler(s, Options{})
+	key := stamp(120) / 1e6
+	var at struct{ Keyframe int64 }
+	json.Unmarshal(get(t, h, fmt.Sprintf("/api/at?cam=cam1&t=%d", key)).Body.Bytes(), &at)
+	if at.Keyframe != key {
+		t.Errorf("api/at at a keyframe's ms: %d, want %d", at.Keyframe, key)
+	}
+	w := get(t, h, fmt.Sprintf("/video?cam=cam1&from=%d", key))
+	if got := w.Header().Get("X-TSV-Start"); got != strconv.FormatInt(key, 10) {
+		t.Errorf("video from a keyframe's ms starts at %s, want %d", got, key)
 	}
 }
