@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/binary"
 	"encoding/hex"
+	"fmt"
 	"testing"
 	"time"
 )
@@ -121,7 +122,7 @@ func TestMuxer(t *testing.T) {
 	ts := t0
 	for i := 0; i < 25; i++ {
 		if i == 15 {
-			ts += int64(time.Minute) // recording paused: collapsed by MaxGap
+			ts += int64(time.Hour) // a break in recording: collapsed by MaxGap
 		}
 		var au []byte
 		if i%10 == 0 {
@@ -214,5 +215,101 @@ func TestNewSPS(t *testing.T) {
 	other[len(other)-1] ^= 1
 	if err := m.WriteFrame(2, true, annexB(other, testPPS, []byte{0x65})); err != ErrNewSPS {
 		t.Fatalf("got %v, want ErrNewSPS", err)
+	}
+}
+
+// writeRun writes n frames step apart from ts (a keyframe every 10) and
+// returns the time after the last.
+func writeRun(t *testing.T, m *Muxer, ts, step int64, n int) (int64, error) {
+	t.Helper()
+	for i := 0; i < n; i++ {
+		au := annexB([]byte{0x41, byte(i)})
+		if i%10 == 0 {
+			au = annexB(testSPS, testPPS, []byte{0x65, byte(i)})
+		}
+		if err := m.WriteFrame(ts, i%10 == 0, au); err != nil {
+			return ts, err
+		}
+		ts += step
+	}
+	return ts, nil
+}
+
+// fragments reads every sample duration the muxer wrote.
+func fragments(t *testing.T, out []byte) (durs []uint32) {
+	types, bodies := topBoxes(t, out)
+	for i, ty := range types {
+		if ty == "moof" {
+			durs = append(durs, parseFragment(t, bodies[i]).durs...)
+		}
+	}
+	return durs
+}
+
+// A camera that stalls for less than MaxGap: the held frame lasts as long
+// as the stall, so play time stays recorded time, and the stream's last
+// frame still gets one frame interval, not the stall's length.
+func TestMuxerStall(t *testing.T) {
+	var out bytes.Buffer
+	m := NewMuxer(&out, nil)
+	step := int64(100 * time.Millisecond)
+	ts, _ := writeRun(t, m, 1e18, step, 5)
+	ts += int64(30 * time.Second)
+	ts, _ = writeRun(t, m, ts-step, step, 1)
+	if err := m.Flush(); err != nil {
+		t.Fatal(err)
+	}
+	durs := fragments(t, out.Bytes())
+	frame := uint32(Timescale / 10)
+	want := []uint32{frame, frame, frame, frame, 30 * Timescale, frame} // the 5th frame is held 30 s
+	if fmt.Sprint(durs) != fmt.Sprint(want) {
+		t.Errorf("durations %v, want %v", durs, want)
+	}
+}
+
+// With StopAtGap, a break longer than MaxGap ends the stream there, with
+// everything before it written.
+func TestStopAtGap(t *testing.T) {
+	var out bytes.Buffer
+	m := NewMuxer(&out, nil)
+	m.StopAtGap = true
+	step := int64(100 * time.Millisecond)
+	ts, _ := writeRun(t, m, 1e18, step, 15)
+	ts += int64(10 * time.Second) // a stall: kept
+	ts, _ = writeRun(t, m, ts, step, 5)
+	if _, err := writeRun(t, m, ts+int64(5*time.Minute), step, 5); err != ErrGap {
+		t.Fatalf("got %v, want ErrGap", err)
+	}
+	durs := fragments(t, out.Bytes())
+	var total uint64
+	for _, d := range durs {
+		total += uint64(d)
+	}
+	if len(durs) != 20 || total != 20*Timescale/10+10*Timescale {
+		t.Errorf("%d samples lasting %d, want 20 lasting %d", len(durs), total, 20*Timescale/10+10*Timescale)
+	}
+}
+
+// A sick camera stamps frames seconds ahead, then steps back: play time
+// keeps to the recorded time over the wobble, and the frames stamped
+// before where play has got to squeeze in.
+func TestMuxerWobble(t *testing.T) {
+	var out bytes.Buffer
+	m := NewMuxer(&out, nil)
+	step := int64(100 * time.Millisecond)
+	t0 := int64(1e18)
+	ts, _ := writeRun(t, m, t0, step, 10)
+	ts, _ = writeRun(t, m, ts+int64(2600*time.Millisecond), step, 10) // ahead 2.6 s
+	ts, _ = writeRun(t, m, ts-int64(2000*time.Millisecond), step, 30) // back 2 s
+	if err := m.Flush(); err != nil {
+		t.Fatal(err)
+	}
+	var total int64
+	for _, d := range fragments(t, out.Bytes()) {
+		total += int64(d)
+	}
+	want := (ts - t0) * Timescale / int64(time.Second) // the last frame starts one step before ts and lasts one step
+	if total != want {
+		t.Errorf("plays %v, recorded span %v", time.Duration(total*int64(time.Second)/Timescale), time.Duration(ts-t0))
 	}
 }

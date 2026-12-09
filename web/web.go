@@ -6,9 +6,13 @@
 //
 //	GET /api/cameras                  ["cam1", ...]
 //	GET /api/at?cam=&t=               {"keyframe": ms}: where playback of t starts
+//	GET /api/at?cam=&t=&after=1       {"keyframe": ms, "t": ms}: the first frame recorded after t
+//	                                  (within a day), and where playback of it starts; 404 if none
 //	GET /api/day?cam=&from=&to=       {"coverage": [[start, end], ...], "events": [...]}
 //	                                  (the caller picks the bounds, so "a day" is in its own time zone)
-//	GET /video?cam=&from=[&to=]       fMP4 from the keyframe at or before from
+//	GET /video?cam=&from=[&to=]       fMP4 from the keyframe at or before from (X-TSV-Start: its ms);
+//	                                  play time is recorded time, pauses of up to fmp4.DefaultMaxGap
+//	                                  included, and the stream ends at a longer break (go on with after=1)
 //	GET /live?cam=                    fMP4 as it is recorded, from the newest keyframe; never ends
 //	                                  (X-TSV-Start: first frame's ms, X-TSV-Codec: for MediaSource);
 //	                                  503 if the camera is not recording
@@ -212,6 +216,20 @@ func (s *server) at(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
+	if r.URL.Query().Get("after") == "1" {
+		next, err := s.after(cam, wholeMS(t))
+		if err != nil {
+			http.Error(w, "no footage after that time", http.StatusNotFound)
+			return
+		}
+		pos, err := s.store.At(cam, next)
+		if err != nil {
+			http.Error(w, "no footage after that time", http.StatusNotFound)
+			return
+		}
+		writeJSON(w, map[string]any{"keyframe": ms(pos.KeyTS), "t": ms(next + int64(time.Millisecond) - 1)})
+		return
+	}
 	pos, err := s.store.At(cam, wholeMS(t))
 	if err != nil {
 		http.Error(w, "no footage at that time", http.StatusNotFound)
@@ -219,6 +237,29 @@ func (s *server) at(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, map[string]any{"keyframe": ms(pos.KeyTS)})
 }
+
+// after finds the first video frame recorded after t (ns), looking a day
+// ahead. It reads from the keyframe before t, so after a gap that is a few
+// frames at most.
+func (s *server) after(cam string, t int64) (int64, error) {
+	var next int64
+	_, err := s.store.Frames(cam, t, t+int64(24*time.Hour), func(rec tsv.Record) error {
+		if rec.TS > t {
+			next = rec.TS
+			return errFound
+		}
+		return nil
+	})
+	if next != 0 {
+		return next, nil
+	}
+	if err == nil {
+		err = tsv.ErrNoFootage
+	}
+	return 0, err
+}
+
+var errFound = errors.New("found")
 
 // flushWriter pushes each fragment to the client as soon as it is written.
 type flushWriter struct {
@@ -266,6 +307,7 @@ func (s *server) video(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("X-TSV-Start", strconv.FormatInt(ms(pos.KeyTS), 10))
 	mx := fmp4.NewMuxer(flushWriter{w, http.NewResponseController(w)}, nil)
+	mx.StopAtGap = true // so the page's clock (X-TSV-Start + play time) never drifts
 	ctx := r.Context()
 	_, err = s.store.Frames(cam, wholeMS(from), to, func(rec tsv.Record) error {
 		if err := ctx.Err(); err != nil {
@@ -276,7 +318,7 @@ func (s *server) video(w http.ResponseWriter, r *http.Request) {
 	if err == nil {
 		err = mx.Flush()
 	}
-	if err != nil && ctx.Err() == nil && !errors.Is(err, fmp4.ErrNewSPS) {
+	if err != nil && ctx.Err() == nil && !errors.Is(err, fmp4.ErrNewSPS) && !errors.Is(err, fmp4.ErrGap) {
 		log.Printf("video %s %d: %v", cam, ms(from), err)
 	}
 }

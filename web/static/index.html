@@ -597,6 +597,21 @@ function tick() {
 }
 v.addEventListener("timeupdate", tick);
 v.addEventListener("error", () => { if (v.src) status.textContent = "playback failed"; });
+// A recording's stream ends where recording broke off (a pause over a
+// minute; shorter ones play out in real time), so the clock never drifts.
+// Carry on from whatever was recorded next.
+v.addEventListener("ended", async () => {
+  if (live || !start) return;
+  const at = now(), c = cam();
+  const r = await fetch(`api/at?cam=${encodeURIComponent(c)}&t=${Math.round(at)}&after=1`);
+  if (live || c !== cam() || Math.abs(now() - at) > 1000) return; // moved on meanwhile
+  if (!r.ok) { status.textContent = "End of recording"; return; }
+  const next = (await r.json()).t;
+  await play(next);
+  if (status.textContent || next - at <= 5e3) return;
+  const note = status.textContent = `Skipped ${dur(next - at)} with no recording`;
+  setTimeout(() => { if (status.textContent === note) status.textContent = ""; }, 6000);
+});
 
 document.querySelectorAll("[data-jump]").forEach(b => b.addEventListener("click", () => {
   const base = now() || Date.now() - 60e3;

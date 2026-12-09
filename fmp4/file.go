@@ -28,7 +28,7 @@ type File struct {
 // NewFile starts a file; extradata (Annex-B SPS/PPS, may be nil) is used
 // when keyframes do not carry their own parameter sets.
 func NewFile(extradata []byte) *File {
-	f := &File{MaxGap: 2 * time.Second}
+	f := &File{MaxGap: DefaultMaxGap}
 	_, _, params := toAVCC(extradata)
 	for _, n := range params {
 		f.noteParamSet(n)
@@ -107,7 +107,7 @@ func (f *File) durations() []uint32 {
 		d := f.ts[i] - f.ts[i-1]
 		if d <= 0 || d > int64(f.MaxGap) {
 			gaps += d - prevNs
-		} else {
+		} else if d <= int64(frameMax) {
 			prevNs = d
 		}
 		t := (f.ts[i] - f.ts[0] - gaps) * Timescale / int64(time.Second)
@@ -117,10 +117,8 @@ func (f *File) durations() []uint32 {
 		durs[i-1] = uint32(t - media)
 		media = t
 	}
-	if n > 1 {
-		durs[n-1] = durs[n-2]
-	} else if n == 1 {
-		durs[0] = uint32(prevNs * Timescale / int64(time.Second))
+	if n > 0 {
+		durs[n-1] = uint32(prevNs * Timescale / int64(time.Second)) // the last frame: one frame interval
 	}
 	return durs
 }

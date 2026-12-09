@@ -11,6 +11,21 @@ import (
 // Timescale is the media timescale: 90 kHz, as RTP uses for video.
 const Timescale = 90000
 
+// DefaultMaxGap is the longest pause between frames that plays as real
+// time: a camera that stalls for a few seconds shows a held frame for as
+// long as it stalled, so the picture keeps pace with the clock. Longer gaps
+// are breaks in recording, not stalls (see Muxer.MaxGap).
+const DefaultMaxGap = time.Minute
+
+// frameMax is the longest interval still taken as a frame rate: it gives the
+// last frame of a stream, and a collapsed gap, their length.
+const frameMax = time.Second
+
+// ErrGap means the next frame comes after a gap longer than MaxGap and the
+// Muxer was told to stop there (StopAtGap). Everything before the gap has
+// been written.
+var ErrGap = errors.New("fmp4: recording gap")
+
 // ErrNewSPS means the stream's sequence parameter set changed (a new
 // resolution, say) after the init segment went out; start a new stream.
 var ErrNewSPS = errors.New("fmp4: SPS changed mid-stream")
@@ -24,8 +39,13 @@ type Muxer struct {
 	// even mid-GOP. Zero means one fragment per GOP.
 	FragmentDur time.Duration
 	// MaxGap is the longest gap between frames kept as real time; a longer
-	// gap (a pause in recording) plays as one frame interval instead.
+	// gap (a break in recording) plays as one frame interval instead, or
+	// ends the stream if StopAtGap is set.
 	MaxGap time.Duration
+	// StopAtGap makes WriteFrame flush and return ErrGap at a gap longer
+	// than MaxGap instead of collapsing it, so that play time plus StartTS
+	// is always the recorded time.
+	StopAtGap bool
 
 	w        io.Writer
 	sps, pps []byte
@@ -51,7 +71,7 @@ type sample struct {
 // NewMuxer writes to w. extradata (Annex-B SPS/PPS, may be nil) is used
 // when keyframes do not carry their own parameter sets.
 func NewMuxer(w io.Writer, extradata []byte) *Muxer {
-	m := &Muxer{w: w, MaxGap: 2 * time.Second}
+	m := &Muxer{w: w, MaxGap: DefaultMaxGap}
 	for _, n := range SplitAnnexB(extradata) {
 		m.noteParamSet(n)
 	}
@@ -112,10 +132,18 @@ func (m *Muxer) WriteFrame(ts int64, key bool, annexB []byte) error {
 			return err
 		}
 	}
+	if m.StopAtGap && m.last != nil && ts-m.last.ts > int64(m.MaxGap) {
+		if err := m.Flush(); err != nil {
+			return err
+		}
+		return ErrGap
+	}
 	s := &sample{ts: ts, key: key, data: body}
 	if m.last != nil {
+		if d := ts - m.last.ts; d > 0 && d <= int64(frameMax) {
+			m.lastDur = uint32(d * Timescale / int64(time.Second))
+		}
 		m.last.dur = m.duration(ts)
-		m.lastDur = m.last.dur
 		m.pending = append(m.pending, *m.last)
 		m.pendDur += uint64(m.last.dur)
 		if len(m.pending) > 0 && (key || (m.FragmentDur > 0 && m.pendDur*uint64(time.Second) >= uint64(m.FragmentDur)*Timescale)) {
@@ -154,7 +182,7 @@ func toAVCC(annexB []byte) (body []byte, idr bool, params [][]byte) {
 // duration gives the last frame its length, ending where the frame at ts
 // starts (ts 0: the end of the stream). Times come from each frame's offset
 // from the start, so rounding never accumulates; a gap longer than MaxGap
-// is collapsed to one frame interval.
+// is collapsed to one frame interval (the last one up to frameMax).
 func (m *Muxer) duration(ts int64) uint32 {
 	prev := m.lastDur
 	if prev == 0 {
@@ -163,8 +191,13 @@ func (m *Muxer) duration(ts int64) uint32 {
 	if ts == 0 {
 		return prev
 	}
+	// A step back in time of up to MaxGap is a camera's timestamps
+	// wobbling (stamped ahead, then back): frames squeeze in until play
+	// time is back on the recorded time. Collapsing it instead would leave
+	// the step ahead that came before it counted, and the stream would run
+	// slow of the clock. A longer step back (the clock was set) collapses.
 	d := ts - m.last.ts
-	if d > int64(m.MaxGap) || d < 0 {
+	if d > int64(m.MaxGap) || d < -int64(m.MaxGap) {
 		m.gaps += d - int64(prev)*int64(time.Second)/Timescale
 	}
 	end := uint64(max(ts-m.startTS-m.gaps, 0)) * Timescale / uint64(time.Second)

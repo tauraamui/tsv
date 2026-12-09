@@ -3,6 +3,7 @@ package fmp4
 import (
 	"bytes"
 	"encoding/binary"
+	"fmt"
 	"testing"
 	"time"
 )
@@ -21,6 +22,9 @@ func TestFile(t *testing.T) {
 	for i := 0; i < 30; i++ {
 		if i == 20 {
 			ts += int64(time.Hour) // a recording gap: collapsed
+		}
+		if i == 25 {
+			ts += int64(20 * time.Second) // a stall: kept
 		}
 		au := annexB([]byte{0x41, byte(i), 1, 2})
 		if i%10 == 0 {
@@ -79,10 +83,17 @@ func TestFile(t *testing.T) {
 	if stss := child(stbl, "stss"); binary.BigEndian.Uint32(stss[4:]) != 3 || binary.BigEndian.Uint32(stss[12:]) != 11 {
 		t.Error("keyframes not 1, 11, 21")
 	}
-	// Every sample lasts one frame interval: the hour-long gap is gone.
+	// Every sample lasts one frame interval, the hour-long gap gone, except
+	// frame 25 (the 25th from 1), held for the 20 s stall after it.
 	stts := child(stbl, "stts")
-	if runs := binary.BigEndian.Uint32(stts[4:]); runs != 1 || binary.BigEndian.Uint32(stts[8:]) != 30 || binary.BigEndian.Uint32(stts[12:]) != Timescale/10 {
-		t.Errorf("stts runs %d: %x", runs, stts[4:])
+	frame := uint32(Timescale / 10)
+	want := []uint32{24, frame, 1, frame + 20*Timescale, 5, frame}
+	got := make([]uint32, 0, 6)
+	for i := uint32(0); i < 2*binary.BigEndian.Uint32(stts[4:]); i++ {
+		got = append(got, binary.BigEndian.Uint32(stts[8+4*i:]))
+	}
+	if fmt.Sprint(got) != fmt.Sprint(want) {
+		t.Errorf("stts runs %v, want %v", got, want)
 	}
 	// The chunk offset points at the first sample: just past the mdat header.
 	co := child(stbl, "co64")

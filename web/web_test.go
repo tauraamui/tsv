@@ -1,6 +1,7 @@
 package web
 
 import (
+	"bytes"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -189,5 +190,67 @@ func TestKeyframeMS(t *testing.T) {
 	w := get(t, h, fmt.Sprintf("/video?cam=cam1&from=%d", key))
 	if got := w.Header().Get("X-TSV-Start"); got != strconv.FormatInt(key, 10) {
 		t.Errorf("video from a keyframe's ms starts at %s, want %d", got, key)
+	}
+}
+
+// A recording with a 20 s stall at 12:01 and a 5 minute break at 12:02:20:
+// a stream plays through the stall but stops at the break, and after=1
+// finds where recording picks up again.
+func TestRecordingGaps(t *testing.T) {
+	s := tsv.Store{Root: t.TempDir()}
+	r := &tsv.Recorder{Store: s, Camera: "cam1", Codec: tsv.CodecH264, Extradata: annexB(sps, pps)}
+	after := t0.Add(2*time.Minute + 20*time.Second + 5*time.Minute)
+	// Each run's frames carry its tag: AVCC length 3, then 0x41, tag, frame.
+	frame := func(tag byte, i int) []byte { return []byte{0, 0, 0, 3, 0x41, tag, byte(i)} }
+	write := func(from time.Time, n int, tag byte) time.Time {
+		for i := 0; i < n; i++ {
+			flags, au := uint8(0), annexB(frame(tag, i)[4:])
+			if i%20 == 0 {
+				flags, au = tsv.FlagKey, annexB(sps, pps, []byte{0x65, byte(i)})
+			}
+			if err := r.WriteFrame(flags, from.UnixNano(), au); err != nil {
+				t.Fatal(err)
+			}
+			from = from.Add(100 * time.Millisecond)
+		}
+		return from
+	}
+	end := write(t0, 600, 1)                     // 12:00:00 to 12:01:00
+	end = write(end.Add(20*time.Second), 600, 2) // the stall, then to 12:02:20
+	write(after, 600, 3)
+	if err := r.Close(); err != nil {
+		t.Fatal(err)
+	}
+	h := Handler(s, Options{})
+
+	w := get(t, h, fmt.Sprintf("/video?cam=cam1&from=%d", msT(t0)))
+	body, _ := io.ReadAll(w.Body)
+	if w.Code != 200 {
+		t.Fatalf("video: %d", w.Code)
+	}
+	if !bytes.Contains(body, frame(2, 599)) {
+		t.Error("video stopped before the break")
+	}
+	if bytes.Contains(body, frame(3, 1)) {
+		t.Error("video ran on past the break")
+	}
+
+	// The page asks from where the stream ended: just after the last frame.
+	var at struct{ Keyframe, T int64 }
+	w = get(t, h, fmt.Sprintf("/api/at?cam=cam1&t=%d&after=1", msT(end)))
+	if err := json.Unmarshal(w.Body.Bytes(), &at); err != nil {
+		t.Fatalf("after: %v: %s", err, w.Body.String())
+	}
+	if at.T != msT(after) || at.Keyframe != msT(after) {
+		t.Errorf("after the break: %+v, want %d", at, msT(after))
+	}
+	// Mid-recording, it is just the next frame.
+	w = get(t, h, fmt.Sprintf("/api/at?cam=cam1&t=%d&after=1", msT(t0.Add(30*time.Second))))
+	json.Unmarshal(w.Body.Bytes(), &at)
+	if at.T != msT(t0.Add(30*time.Second+100*time.Millisecond)) || at.Keyframe != msT(t0.Add(30*time.Second)) {
+		t.Errorf("after 12:00:30: %+v", at)
+	}
+	if w := get(t, h, fmt.Sprintf("/api/at?cam=cam1&t=%d&after=1", msT(after.Add(time.Hour)))); w.Code != http.StatusNotFound {
+		t.Errorf("after the end: %d %s", w.Code, w.Body.String())
 	}
 }
