@@ -31,6 +31,7 @@ import (
 	"regexp"
 	"sort"
 	"strconv"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -351,6 +352,14 @@ func (c *config) analyse(r tsv.Reel) (*detect.Tracker, int, []int64, error) {
 		feedErr <- err
 	}()
 
+	// ffmpeg can hang for good on broken footage (seen with VAAPI on a
+	// stream full of gaps: no CPU, no output, for hours), and everything
+	// behind it waits. Kill it when it goes quiet; the reel then fails and
+	// is retried, then given up on.
+	var stalled atomic.Bool
+	watch := time.AfterFunc(stallTimeout, func() { stalled.Store(true); cmd.Process.Kill() })
+	defer watch.Stop()
+
 	tr := detect.NewTracker(c.p)
 	frame := make([]byte, w*h*3)
 	step := int64(float64(time.Second) / c.fps)
@@ -367,6 +376,7 @@ func (c *config) analyse(r tsv.Reel) (*detect.Tracker, int, []int64, error) {
 			cmd.Wait()
 			return nil, 0, nil, err
 		}
+		watch.Reset(stallTimeout)
 		ts, ok := <-stamps
 		if !ok {
 			break
@@ -385,7 +395,11 @@ func (c *config) analyse(r tsv.Reel) (*detect.Tracker, int, []int64, error) {
 		tr.Update(ts, boxes)
 		analysed++
 	}
-	if err := cmd.Wait(); err != nil {
+	err = cmd.Wait()
+	if stalled.Load() {
+		return nil, 0, nil, fmt.Errorf("ffmpeg gave no frame for %v: killed it", stallTimeout)
+	}
+	if err != nil {
 		return nil, 0, nil, fmt.Errorf("ffmpeg: %v: %s", err, bytes.TrimSpace(stderr.Bytes()))
 	}
 	if err := <-feedErr; err != nil {
@@ -393,6 +407,11 @@ func (c *config) analyse(r tsv.Reel) (*detect.Tracker, int, []int64, error) {
 	}
 	return tr, analysed, all, nil
 }
+
+// stallTimeout is how long ffmpeg may go without producing a frame. The
+// first can take a moment (opening the hardware decoder); after that,
+// frames come many times faster than real time.
+var stallTimeout = time.Minute
 
 var sizeRE = regexp.MustCompile(`(\d+)x(\d+)`)
 
