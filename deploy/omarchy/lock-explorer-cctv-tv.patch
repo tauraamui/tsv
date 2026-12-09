@@ -1,0 +1,42 @@
+diff --git a/Service.qml b/Service.qml
+index c32db95..a571ed8 100644
+--- a/Service.qml
++++ b/Service.qml
+@@ -223,6 +223,15 @@ Item {
+   // up and finds it knows its predecessor died with the display off, and
+   // keeps the displays lit for the rest of this login instead.
+   // Never /tmp: a shared directory where another account could plant a link.
++  // LOCAL PATCH (cctv-tv, 2026-12-08): the TV (EDID model "UMC SHARP") shows the
++  // live CCTV feed while locked (user design my-cctvfeed, from
++  // ~/.config/omarchy/lock-designs/CctvFeed.qml) and is left lit when the other
++  // displays blank. A lock-explorer update reverts this; backup beside this file.
++  readonly property string cctvTvModel: "UMC SHARP"
++  function isCctvScreen(screen) {
++    return !!screen && String(screen.model || "").indexOf(cctvTvModel) !== -1
++  }
++
+   readonly property string blankMarkerDir: (Quickshell.env("XDG_RUNTIME_DIR") || (Quickshell.env("HOME") + "/.cache")) + "/omarchy-lock-explorer"
+   property bool blankCrashed: false
+ 
+@@ -3867,7 +3876,7 @@ echo "$out"
+           id: lockView
+           anchors.fill: parent
+           fadeIn: true
+-          designId: root.showsInput(lockSurface.screen) ? root.designId : "companion"
++          designId: root.isCctvScreen(lockSurface.screen) ? "my-cctvfeed" : (root.showsInput(lockSurface.screen) ? root.designId : "companion")
+           revision: root.designsRevision
+           userDesigns: root.userDesigns
+           backgroundPath: root.backgroundPath
+@@ -4552,8 +4561,10 @@ echo "$out"
+     // within two seconds of the output dropping.
+     command: Bounded.run(["bash", "-c", root.displayBlankingSuppressed
+       ? "omarchy-brightness-keyboard off"
+-      : "mkdir -p \"$1\" && : > \"$1/display-off\"; omarchy-brightness-keyboard off; omarchy-brightness-display off",
+-      "bash", root.blankMarkerDir], { deadline: 30 })
++      : "mkdir -p \"$1\" && : > \"$1/display-off\"; omarchy-brightness-keyboard off; "
++        + "for m in $(hyprctl monitors -j | jq -r --arg tv \"$2\" '.[] | select(.model | contains($tv) | not) | .name'); do "
++        + "hyprctl dispatch \"hl.dsp.dpms({ action = \\\"disable\\\", monitor = \\\"$m\\\" })\" >/dev/null 2>&1; done",
++      "bash", root.blankMarkerDir, root.cctvTvModel], { deadline: 30 })
+     onExited: {
+       if (!root.wakeAfterBlank) return
+       root.wakeAfterBlank = false

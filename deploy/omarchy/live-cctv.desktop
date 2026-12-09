@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=LIVE CCTV
+Comment=TSV camera live feed, full-screen on the TV when connected
+Exec=/home/tauraamui/.local/bin/live-cctv
+Icon=camera-video
+Terminal=false
+Categories=Video;AudioVideo;

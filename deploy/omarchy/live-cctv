@@ -1,0 +1,51 @@
+#!/bin/bash
+# Open the TSV CCTV live feed (tsvctl live), full-screen on the TV when it's
+# connected, otherwise as a normal window. Started from the app launcher entry
+# "LIVE CCTV" (~/.local/share/applications/live-cctv.desktop); no terminal needed.
+
+TV_DESC="United Microelectr Corporation UMC SHARP"
+TITLE_RE='^[^ ]+ live \(.* stream\)$'   # tsvctl sets mpv's title to "<cam> live (<stream> stream)"
+LOG="${XDG_STATE_HOME:-$HOME/.local/state}/live-cctv/live-cctv.log"
+mkdir -p "$(dirname "$LOG")"
+
+dispatch() { hyprctl dispatch "$1" >/dev/null; }
+
+# Already open: just focus it rather than starting a second stream.
+existing=$(hyprctl clients -j | jq -r --arg re "$TITLE_RE" '.[] | select(.class == "mpv" and (.title | test($re))) | .address' | head -1)
+if [[ -n $existing ]]; then
+  dispatch "hl.dsp.focus({ window = \"address:$existing\" })"
+  exit 0
+fi
+
+# Listen for the window before starting, so its openwindow event can't be missed.
+SOCKET="$XDG_RUNTIME_DIR/hypr/$HYPRLAND_INSTANCE_SIGNATURE/.socket2.sock"
+exec {events}< <(socat -U - "UNIX-CONNECT:$SOCKET")
+
+# Launchers don't get the shell's TSV_ROOT, and tsvctl's own default (/srv/cctv) is wrong here.
+export TSV_ROOT="${TSV_ROOT:-/srv/cctv/tsv}"
+setsid "$HOME/go/bin/tsvctl" live "$@" >>"$LOG" 2>&1 </dev/null &
+tsv_pid=$!
+
+addr=
+deadline=$((SECONDS + 20))
+while ((SECONDS < deadline)); do
+  if ! IFS= read -r -t 1 -u "$events" line; then
+    [[ $(ps -o stat= -p "$tsv_pid" 2>/dev/null) == [^Z]* ]] && continue   # still running (an exited child lingers as a zombie)
+    notify-send -u critical "LIVE CCTV" "tsvctl live stopped: $(tail -1 "$LOG")"
+    exit 1
+  fi
+  [[ $line == openwindow\>\>* ]] || continue
+  IFS=, read -r a _ws class title <<<"${line#openwindow>>}"
+  if [[ $class == mpv && $title =~ $TITLE_RE ]]; then addr=0x${a#0x}; break; fi
+done
+
+if [[ -z $addr ]]; then
+  notify-send "LIVE CCTV" "No video window after 20s, see $LOG"
+  exit 1
+fi
+
+tv=$(hyprctl monitors -j | jq -r --arg d "$TV_DESC" '.[] | select(.description | startswith($d)) | .name' | head -1)
+[[ -z $tv ]] && exit 0   # no TV: leave it as a normal window
+
+dispatch "hl.dsp.window.move({ monitor = \"$tv\", window = \"address:$addr\" })"
+dispatch "hl.dsp.window.fullscreen({ mode = \"fullscreen\", action = \"set\", window = \"address:$addr\" })"
