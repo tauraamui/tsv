@@ -125,8 +125,8 @@ bin/tsvctl export -from 15:40 -to 15:45 -o range.mp4      # -cam needed only wit
 bin/tsvctl export -today -kind person -o people.mp4
 bin/tsvctl export -from 18:00 -to 21:00 -kind vehicle -merge 10s -o cars.mp4
 bin/tsvctl export -kind motion -today -clips 2,5-7 -o some.mp4   # pick by number from tsvctl query
-bin/tsvctl live                                    # live picture in a window (mpv), e.g. while cleaning the lens
-bin/tsvctl live -stream sub -player ffplay         # lighter stream / other player
+bin/tsvctl live                                    # live picture in a window (mpv), zones drawn over it (z hides them)
+bin/tsvctl live -via "" -stream sub -player ffplay # straight from the camera: lighter stream / other player
 # web front end on http://127.0.0.1:8484 (no login: reach it via tailscale serve or ssh -L)
 bin/tsvctl serve                                   # -addr 127.0.0.1:8484; -writers a@x,b@y limits who may hide and bookmark
 bin/tsvctl inspect $TSV_ROOT/cam1/2026-12-05/15.tsv
