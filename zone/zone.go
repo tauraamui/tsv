@@ -4,8 +4,10 @@
 // A zone is a polygon in normalised frame coordinates (0..1, origin top
 // left), so it fits any stream of the camera. Zones are per camera, in
 // <root>/<camera>/zones.json, and are applied when footage is searched,
-// never when it is analysed: drawing or redrawing a zone covers everything
-// already recorded.
+// never when it is analysed: redrawing a zone covers everything already
+// recorded. When the camera is moved, the zones drawn for its new view
+// start a new Set from that time, and footage from before keeps the zones
+// that were drawn for the old view (see History).
 //
 // What counts as an object's position is the bottom centre of its box
 // (Foot): for anything standing on the ground that is roughly where it
@@ -14,11 +16,9 @@
 package zone
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"math"
-	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -49,64 +49,26 @@ type Zone struct {
 	Ignore bool `json:"ignore,omitempty"`
 }
 
-type file struct {
-	Zones []Zone `json:"zones"`
-}
-
 // Path is the camera's zone file.
 func Path(s tsv.Store, camera string) string {
 	return filepath.Join(s.Root, camera, "zones.json")
 }
 
-// Load reads the camera's zones; none (and no error) if it has no file.
+// Load reads the camera's current zones, those for what it sees now; none
+// (and no error) if it has no file.
 func Load(s tsv.Store, camera string) ([]Zone, error) {
-	b, err := os.ReadFile(Path(s, camera))
-	if errors.Is(err, os.ErrNotExist) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	var f file
-	if err := json.Unmarshal(b, &f); err != nil {
-		return nil, fmt.Errorf("%s: %w", Path(s, camera), err)
-	}
-	return f.Zones, nil
+	h, err := LoadHistory(s, camera)
+	return h.Current(), err
 }
 
-// Save replaces the camera's zones after checking them. The file is
-// written beside the old one and renamed over it, so a reader never sees
-// half of it.
+// Save replaces the camera's current zones after checking them, keeping
+// the time they started from.
 func Save(s tsv.Store, camera string, zones []Zone) error {
-	if err := Validate(zones); err != nil {
-		return err
-	}
-	if zones == nil {
-		zones = []Zone{}
-	}
-	b, err := json.MarshalIndent(file{Zones: zones}, "", "  ")
+	h, err := LoadHistory(s, camera)
 	if err != nil {
 		return err
 	}
-	path := Path(s, camera)
-	tmp, err := os.CreateTemp(filepath.Dir(path), ".zones-*.json")
-	if err != nil {
-		return err
-	}
-	_, err = tmp.Write(append(b, '\n'))
-	if err == nil {
-		err = tmp.Sync()
-	}
-	if cerr := tmp.Close(); err == nil {
-		err = cerr
-	}
-	if err == nil {
-		err = os.Rename(tmp.Name(), path)
-	}
-	if err != nil {
-		os.Remove(tmp.Name())
-	}
-	return err
+	return SaveHistory(s, camera, h.Replace(h.Latest(), zones))
 }
 
 var color = regexp.MustCompile(`^#[0-9a-fA-F]{6}$`)
@@ -199,18 +161,21 @@ func (z Zone) HasFoot(x1, y1, x2, y2 float32) bool {
 // ErrNoZone means none of the cameras asked about has a zone of that name.
 var ErrNoZone = errors.New("no such zone")
 
-// Lookup finds the zone called name on each of cameras, ignoring case, and
-// returns it by camera; cameras without one are left out. Several cameras
-// may each have their own "drive".
-func Lookup(s tsv.Store, cameras []string, name string) (map[string]Zone, error) {
-	out := map[string]Zone{}
+// Lookup finds the cameras with a zone called name (ignoring case) at some
+// time, and returns their histories; see History.Find for the zone at a
+// given time. Several cameras may each have their own "drive".
+func Lookup(s tsv.Store, cameras []string, name string) (map[string]History, error) {
+	out := map[string]History{}
 	for _, cam := range cameras {
-		zs, err := Load(s, cam)
+		h, err := LoadHistory(s, cam)
 		if err != nil {
 			return nil, err
 		}
-		if z, ok := Find(zs, name); ok {
-			out[cam] = z
+		for _, set := range h {
+			if _, ok := Find(set.Zones, name); ok {
+				out[cam] = h
+				break
+			}
 		}
 	}
 	if len(out) == 0 {
@@ -220,19 +185,21 @@ func Lookup(s tsv.Store, cameras []string, name string) (map[string]Zone, error)
 }
 
 // Names lists the zones of cameras, each name once (ignoring case), in
-// the order found.
+// the order found: today's first, then any only earlier zones had.
 func Names(s tsv.Store, cameras []string) ([]string, error) {
 	var out []string
 	seen := map[string]bool{}
 	for _, cam := range cameras {
-		zs, err := Load(s, cam)
+		h, err := LoadHistory(s, cam)
 		if err != nil {
 			return nil, err
 		}
-		for _, z := range zs {
-			if k := strings.ToLower(z.Name); !seen[k] {
-				seen[k] = true
-				out = append(out, z.Name)
+		for i := len(h) - 1; i >= 0; i-- {
+			for _, z := range h[i].Zones {
+				if k := strings.ToLower(z.Name); !seen[k] {
+					seen[k] = true
+					out = append(out, z.Name)
+				}
 			}
 		}
 	}

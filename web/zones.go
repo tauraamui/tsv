@@ -1,6 +1,7 @@
 package web
 
 import (
+	"errors"
 	"log"
 	"math"
 	"net/http"
@@ -12,6 +13,23 @@ import (
 	"git.catkin.dev/tauraamui/tsv/zone"
 )
 
+// zonesJSON is what GET and POST /api/zones return: the current zones (all
+// the live overlays read), when they started, and every set, oldest first.
+func zonesJSON(h zone.History) map[string]any {
+	cur := h.Current()
+	if cur == nil {
+		cur = []zone.Zone{}
+	}
+	sets := make([]zone.Set, len(h))
+	for i, set := range h {
+		sets[i] = set
+		if sets[i].Zones == nil {
+			sets[i].Zones = []zone.Zone{}
+		}
+	}
+	return map[string]any{"zones": cur, "from": h.Latest(), "sets": sets}
+}
+
 // zones (GET /api/zones?cam=) lists the camera's zones.
 func (s *server) zones(w http.ResponseWriter, r *http.Request) {
 	cam, err := s.camera(r)
@@ -19,23 +37,28 @@ func (s *server) zones(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	zs, err := zone.Load(s.store, cam)
+	h, err := zone.LoadHistory(s.store, cam)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	if zs == nil {
-		zs = []zone.Zone{}
-	}
-	writeJSON(w, map[string]any{"zones": zs})
+	writeJSON(w, zonesJSON(h))
 }
 
-// saveZones (POST /api/zones) takes {"cam", "zones": [...]} and replaces
-// the camera's zones with them; the audit log keeps every version.
+// saveZones (POST /api/zones) changes the camera's zones; the audit log
+// keeps every version. {"cam", "zones"} replaces the current set;
+// with "set": ms, the set that starts then instead (0: the first);
+// with "from": ms, the zones start a new set then, for a camera moved at
+// that time, and footage from before keeps the zones it had;
+// with "merge": true and "set", that set is removed and the one before it
+// carries on in its place.
 func (s *server) saveZones(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Cam   string
 		Zones []zone.Zone
+		Set   *int64
+		From  int64
+		Merge bool
 	}
 	u, ok := s.writeRequest(w, r, &req)
 	if !ok {
@@ -45,50 +68,90 @@ func (s *server) saveZones(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
+	if req.From > time.Now().Add(time.Minute).UnixMilli() {
+		http.Error(w, "zones cannot start in the future", http.StatusBadRequest)
+		return
+	}
 	s.zoneMu.Lock()
-	err := zone.Save(s.store, req.Cam, req.Zones)
+	h, err := zone.LoadHistory(s.store, req.Cam)
+	if err != nil {
+		s.zoneMu.Unlock()
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	action := "zones"
+	var set int64
+	switch {
+	case req.Merge:
+		if req.Set == nil {
+			err = errors.New("merge needs the set's start")
+			break
+		}
+		set, action = *req.Set, "zones merge"
+		h, err = h.Merge(set)
+	case req.From > 0:
+		set, action = req.From, "zones from"
+		h = h.Start(req.From, req.Zones)
+	default:
+		set = h.Latest()
+		if req.Set != nil {
+			set = *req.Set
+		}
+		if len(h) > 0 && !h.Has(set) {
+			err = zone.ErrNoSet
+			break
+		}
+		h = h.Replace(set, req.Zones)
+	}
+	if err == nil {
+		err = zone.SaveHistory(s.store, req.Cam, h)
+	}
 	s.zoneMu.Unlock()
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	if req.Zones == nil {
-		req.Zones = []zone.Zone{}
+	zs := req.Zones
+	if req.Merge {
+		zs = nil
+	} else if zs == nil {
+		zs = []zone.Zone{}
 	}
-	names := make([]string, len(req.Zones))
-	for i, z := range req.Zones {
+	names := make([]string, len(zs))
+	for i, z := range zs {
 		names[i] = z.Name
 	}
-	e := Entry{Time: time.Now().UTC().Truncate(time.Second), User: u.Login, Name: u.Name, Action: "zones",
-		Cam: req.Cam, Zones: req.Zones}
+	e := Entry{Time: time.Now().UTC().Truncate(time.Second), User: u.Login, Name: u.Name, Action: action,
+		Cam: req.Cam, Zones: zs, Set: set}
 	if err := s.audit.add(e); err != nil {
 		log.Printf("audit log: %v", err)
 	}
-	log.Printf("%s zones %s: %s", u.Login, req.Cam, strings.Join(names, ", "))
-	writeJSON(w, map[string]any{"zones": req.Zones})
+	log.Printf("%s %s %s (set from %d): %s", u.Login, action, req.Cam, set, strings.Join(names, ", "))
+	writeJSON(w, zonesJSON(h))
 }
 
 // ignorer judges a camera's events against its ignore zones (see
-// zone.Ignorable), from the paths the detector recorded.
+// zone.Ignorable), as they were drawn at the time, from the paths the
+// detector recorded.
 type ignorer struct {
-	zones []zone.Zone
+	zones zone.History
 	paths []search.Record
 }
 
-// ignorer is nil when the camera has no ignore zones.
+// ignorer is nil when the camera has never had ignore zones.
 func (s *server) ignorer(cam string, from, to int64) (*ignorer, error) {
-	zs, err := zone.Load(s.store, cam)
+	h, err := zone.LoadHistory(s.store, cam)
 	if err != nil {
 		return nil, err
 	}
-	if zs = zone.Ignoring(zs); len(zs) == 0 {
+	if !h.AnyIgnore() {
 		return nil, nil
 	}
 	ps, err := s.index.Paths(cam, from, to)
 	if err != nil {
 		return nil, err
 	}
-	return &ignorer{zones: zs, paths: ps}, nil
+	return &ignorer{zones: h, paths: ps}, nil
 }
 
 // ignored reports whether every object seen in a clip stayed in the
@@ -123,7 +186,7 @@ func (ig *ignorer) ignored(c tsv.Clip) bool {
 		}
 	}
 	for _, p := range objs {
-		if !zone.Ignorable(ig.zones, p.Path) {
+		if !zone.Ignorable(ig.zones.At(p.TS), p.Path) {
 			return false
 		}
 	}
@@ -155,7 +218,7 @@ func (s *server) paths(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "to must be after from, at most an hour on", http.StatusBadRequest)
 		return
 	}
-	zs, err := zone.Load(s.store, cam)
+	h, err := zone.LoadHistory(s.store, cam)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
@@ -174,7 +237,7 @@ func (s *server) paths(w http.ResponseWriter, r *http.Request) {
 	round := func(f float32) float64 { return math.Round(float64(f)*1e3) / 1e3 }
 	out := make([]path, 0, len(ps))
 	for _, p := range ps {
-		q := path{Kind: p.Kind.String(), Ignored: zone.Ignorable(zs, p.Path), Pts: make([][3]float64, len(p.Path))}
+		q := path{Kind: p.Kind.String(), Ignored: zone.Ignorable(h.At(p.TS), p.Path), Pts: make([][3]float64, len(p.Path))}
 		if p.Event != 0 {
 			q.Event = ms(p.Event)
 		}

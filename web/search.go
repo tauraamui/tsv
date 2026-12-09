@@ -137,18 +137,19 @@ func (s *server) searchHandler(w http.ResponseWriter, r *http.Request) {
 		for c := range zs {
 			cams = append(cams, c)
 		}
-		where = search.ZoneFilter(zs, rule)
+		where = search.ZoneFilter(zs, zoneName, rule)
 	} else if q.Get("ignored") != "1" {
-		// Leave out what stayed in ignore zones (traffic on the road).
-		ign := map[string][]zone.Zone{}
+		// Leave out what stayed in ignore zones (traffic on the road),
+		// as they were drawn at the time.
+		ign := map[string]zone.History{}
 		for _, cam := range cams {
-			zs, err := zone.Load(s.store, cam)
+			h, err := zone.LoadHistory(s.store, cam)
 			if err != nil {
 				http.Error(w, err.Error(), http.StatusInternalServerError)
 				return
 			}
-			if zs = zone.Ignoring(zs); len(zs) > 0 {
-				ign[cam] = zs
+			if h.AnyIgnore() {
+				ign[cam] = h
 			}
 		}
 		if len(ign) > 0 {

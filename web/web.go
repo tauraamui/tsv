@@ -36,9 +36,15 @@
 //	                                  it took from the words: {"text", "zone", "how", "kind"}; objects
 //	                                  that stayed in ignore zones are left out unless the search
 //	                                  keeps to a zone or says ignored=1
-//	GET /api/zones?cam=               {"zones": [{"name", "poly": [[x, y], ...], "color"}, ...]}
+//	GET /api/zones?cam=               {"zones": [{"name", "poly": [[x, y], ...], "color"}, ...], "from": ms,
+//	                                  "sets": [{"from": ms, "zones": [...]}, ...]}: the current zones and
+//	                                  when they started, and every set, oldest first (one per view the
+//	                                  camera has had; the first from 0)
 //	                                  (x, y: 0..1 of the frame from its top left; see package zone)
-//	POST /api/zones {"cam", "zones"}  replace the camera's zones
+//	POST /api/zones {"cam", "zones"[, "set": ms | "from": ms | "merge": true, "set": ms]}
+//	                                  replace the current zones; or the set starting at set; or start
+//	                                  a new set at from (the camera moved then); or drop a set so the
+//	                                  one before carries on
 //	GET /api/paths?cam=&from=&to=     {"paths": [{"kind", "event", "ignored", "pts": [[t, x, y], ...]}]}:
 //	                                  how each object the detector followed moved, those seen
 //	                                  between from and to (at most an hour apart); t in Unix ms,

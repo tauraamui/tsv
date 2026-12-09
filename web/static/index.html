@@ -104,7 +104,7 @@
   #zoneName { width: 9rem; }
   #zoneColor { width: 2.4rem; padding: .1rem; height: 2rem; }
   #zoneIgnoreL { display: flex; gap: .3rem; align-items: center; color: var(--dim); font-size: 13px; cursor: pointer; }
-  #zoneHint { flex-basis: 100%; text-align: center; color: var(--dim); font-size: 12px; }
+  #zoneHint, #zoneSetInfo { flex-basis: 100%; text-align: center; color: var(--dim); font-size: 12px; }
   #qZone[hidden], #qHow[hidden] { display: none; }
   .badge { font-size: 11px; color: var(--dim); border: 1px solid var(--line); border-radius: 4px; padding: 0 .25rem; margin-left: .3rem; }
 </style>
@@ -151,6 +151,9 @@
       <input id="zoneColor" type="color" aria-label="Zone colour">
       <label id="zoneIgnoreL" title="Leave out events whose objects only move in here (traffic on a road), unless a search names the zone"><input type="checkbox" id="zoneIgnore"> Ignore what stays in here</label>
       <button type="button" id="zoneDel">Delete zone</button>
+      <span id="zoneSetInfo"></span>
+      <label id="zoneMovedL" title="Footage from before keeps the zones drawn for the old view"><input type="checkbox" id="zoneMoved"> The camera moved: these zones start at <span id="zoneMovedAt"></span></label>
+      <button type="button" id="zoneMerge" title="Drop these zones and use the ones from before for this footage too" hidden>Use the earlier zones here</button>
       <button type="button" id="zoneSave">Save</button>
       <button type="button" id="zoneCancel">Cancel</button>
       <span id="zoneHint"></span>
@@ -594,6 +597,7 @@ function tick() {
   const cur = currentEvent(p);
   for (const li of $("events").children) li.classList.toggle("current", !!cur && li.dataset.id === cur.id);
   if (performance.now() - lastDraw > 500) { lastDraw = performance.now(); renderTimelines(); }
+  syncZoneSet();
 }
 v.addEventListener("timeupdate", tick);
 v.addEventListener("error", () => { if (v.src) status.textContent = "playback failed"; });
@@ -649,7 +653,9 @@ document.addEventListener("visibilitychange", () => {
 // Zones: named areas of the picture (see package zone), drawn over the
 // video in frame coordinates (0..1 from the top left). Search can keep to
 // one: what was seen with its feet inside it.
-let zones = [];        // the camera's saved zones
+let zones = [];        // the camera's zones at the time on screen
+let zoneSets = [];     // every set: [{from (ms; 0 = the first), zones}], oldest first
+let zoneSet = null;    // the set zones came from
 let zoneCam = null;    // camera they belong to
 let showZones = localStorage.getItem("tsv.zones") === "1";
 let focusZone = "";    // the zone a search kept to: drawn while its results are open
@@ -663,19 +669,38 @@ async function loadZones() {
   if (!c || zoneCam === c) return;
   zoneCam = c;
   if (edit && edit.cam !== c) closeEdit();
-  let z = [];
-  try { const r = await fetch(`api/zones?cam=${encodeURIComponent(c)}`); if (r.ok) z = (await r.json()).zones; } catch {}
+  let sets = [];
+  try { const r = await fetch(`api/zones?cam=${encodeURIComponent(c)}`); if (r.ok) sets = (await r.json()).sets; } catch {}
   if (zoneCam !== c) return;
-  zones = z; renderZoneSelect(); drawZones();
+  setZoneSets(sets);
+}
+function setZoneSets(sets) {
+  zoneSets = sets || []; zoneSet = null;
+  renderZoneSelect(); syncZoneSet();
+}
+// The camera's zones as drawn for what it saw at ms: a camera that was
+// moved has a set for each view.
+function zoneSetAt(ms) {
+  let s = zoneSets[0] || null;
+  for (const x of zoneSets) if (x.from <= ms) s = x;
+  return s;
+}
+function syncZoneSet() {
+  const s = zoneSetAt(live || !start ? Date.now() : now());
+  if (s === zoneSet) return;
+  zoneSet = s; zones = s ? s.zones : [];
+  if (!edit) drawZones();
 }
 function renderZoneSelect() {
-  const s = $("qZone"), was = s.value;
+  // Search covers every view the camera has had: today's zones first.
+  const s = $("qZone"), was = s.value, names = new Map();
+  for (const set of [...zoneSets].reverse()) for (const z of set.zones) if (!names.has(z.name.toLowerCase())) names.set(z.name.toLowerCase(), z.name);
   s.replaceChildren(new Option("Anywhere", ""));
-  for (const z of zones) s.add(new Option("In " + z.name, z.name));
-  s.value = zones.some(z => z.name === was) ? was : "";
-  s.hidden = !zones.length;
+  for (const n of names.values()) s.add(new Option("In " + n, n));
+  s.value = [...names.values()].includes(was) ? was : "";
+  s.hidden = !names.size;
   $("qHow").hidden = !s.value;
-  $("zonesBtn").hidden = !zones.length;
+  $("zonesBtn").hidden = !names.size;
 }
 
 $("qZone").onchange = () => { $("qHow").hidden = !$("qZone").value; };
@@ -830,6 +855,15 @@ function syncEditor() {
   $("zoneIgnore").checked = !!(z && z.ignore);
   $("zoneName").value = z ? z.name : "";
   $("zoneColor").value = z ? zoneColor(z, edit.sel) : "#ffffff";
+  if (edit) {
+    const i = zoneSets.findIndex(x => x.from === edit.set), next = zoneSets[i + 1];
+    const when = ms => `${new Date(ms).toLocaleDateString()} ${hhmmss(ms)}`;
+    $("zoneSetInfo").textContent = zoneSets.length < 2 || i < 0 ? "These zones apply to all footage" :
+      `These zones apply to footage ${edit.set ? "from " + when(edit.set) : "from the start"}${next ? " until " + when(next.from) : " on"}`;
+    $("zoneMovedAt").textContent = when(edit.at);
+    $("zoneMerge").hidden = !(edit.set > 0);
+    $("zoneSetInfo").hidden = $("zoneMovedL").hidden = !zoneSets.length;
+  }
   $("zoneHint").textContent = !edit ? "" :
     edit.drawing ? "Drag on the picture to draw the new zone, then shape it" :
     z ? "Drag corners to shape it · drag a hollow dot to add a corner · double-click a corner to remove it · drag inside to move it" :
@@ -842,7 +876,12 @@ function closeEdit() {
 }
 $("zoneEditBtn").onclick = () => {
   if (edit) { closeEdit(); return; }
-  edit = { cam: cam(), zones: zones.map(z => ({ ...z, poly: z.poly.map(p => [...p]) })), sel: -1, drawing: false, drag: null };
+  syncZoneSet();
+  // Edit the zones for the footage on screen; "The camera moved" starts a
+  // new set from its time instead.
+  edit = { cam: cam(), zones: zones.map(z => ({ ...z, poly: z.poly.map(p => [...p]) })), sel: -1, drawing: false, drag: null,
+    set: zoneSet ? zoneSet.from : 0, at: Math.round(live || !start ? Date.now() : now()) };
+  $("zoneMoved").checked = false;
   $("zoneEdit").classList.add("open"); $("zoneEditBtn").classList.add("on"); pl.replaceChildren();
   if (!zones.length) newZone();
   if (!v.videoWidth && !live) play(Date.now() - 60e3); // something to draw on
@@ -864,12 +903,27 @@ $("zoneCancel").onclick = closeEdit;
 $("zoneSave").onclick = async () => {
   const body = { cam: edit.cam, zones: edit.zones.map((z, i) => ({ name: z.name.trim(), color: zoneColor(z, i),
     ignore: !!z.ignore, poly: z.poly.map(p => p.map(c => Math.round(c * 1e4) / 1e4)) })) };
+  const moved = $("zoneMoved").checked && zoneSets.length;
+  if (moved) body.from = edit.at; else body.set = edit.set;
   let r;
   try { r = await post("api/zones", body); } catch (err) { status.textContent = "Zones: " + err.message; return; }
-  if (zoneCam === body.cam) { zones = r.zones; renderZoneSelect(); }
+  if (zoneCam === body.cam) setZoneSets(r.sets);
   closeEdit();
   status.textContent = "";
-  toast(`Zones saved for ${body.cam}`);
+  toast(moved ? `New zones for ${body.cam} from ${hhmmss(body.from)}; earlier footage keeps the old ones` : `Zones saved for ${body.cam}`);
+};
+$("zoneMerge").onclick = async () => {
+  if (!edit || !(edit.set > 0)) return;
+  const body = { cam: edit.cam, merge: true, set: edit.set };
+  const dropped = (zoneSets.find(x => x.from === edit.set) || { zones: [] }).zones;
+  let r;
+  try { r = await post("api/zones", body); } catch (err) { status.textContent = "Zones: " + err.message; return; }
+  if (zoneCam === body.cam) setZoneSets(r.sets);
+  closeEdit();
+  toast(`The zones from before ${hhmmss(body.set)} now apply after it too`, async () => {
+    try { r = await post("api/zones", { cam: body.cam, from: body.set, zones: dropped }); } catch (err) { status.textContent = "Zones: " + err.message; return; }
+    if (zoneCam === body.cam) setZoneSets(r.sets);
+  });
 };
 
 function normAt(ev) {

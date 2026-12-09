@@ -134,7 +134,7 @@ Only footage analysed by tsvdetect with its search model is covered.`)
 			cams = append(cams, c)
 		}
 		sort.Strings(cams)
-		where = search.ZoneFilter(zs, rule)
+		where = search.ZoneFilter(zs, *zoneName, rule)
 	}
 	lt := &lazyText{dir: *dir, lib: *lib}
 	vec, err := lt.Embed(search.Prompt(text))

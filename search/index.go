@@ -62,13 +62,14 @@ const (
 // was recorded).
 type Filter func(camera string, crop Record, path []zone.Sample) Verdict
 
-// ZoneFilter keeps crops of objects whose path meets rule in the zone of
-// their camera (zones by camera, as zone.Lookup returns them). Without a
-// path, In falls back to where the crop shows the object standing; other
-// rules cannot be judged.
-func ZoneFilter(zones map[string]zone.Zone, rule zone.Rule) Filter {
+// ZoneFilter keeps crops of objects whose path meets rule in the zone
+// called name on their camera, as it was drawn when the crop was taken
+// (histories by camera, as zone.Lookup returns them). Without a path, In
+// falls back to where the crop shows the object standing; other rules
+// cannot be judged.
+func ZoneFilter(zones map[string]zone.History, name string, rule zone.Rule) Filter {
 	return func(cam string, r Record, path []zone.Sample) Verdict {
-		z, ok := zones[cam]
+		z, ok := zones[cam].Find(r.TS, name)
 		switch {
 		case !ok:
 			return Fail
@@ -300,9 +301,9 @@ func (x *Index) Paths(camera string, from, to int64) ([]Record, error) {
 // SkipIgnored wraps a filter (nil: pass everything) so that crops of
 // objects whose path stayed in the ignore zones of their camera fail (see
 // zone.Ignorable). Crops without a path go on to the filter.
-func SkipIgnored(inner Filter, zones map[string][]zone.Zone) Filter {
+func SkipIgnored(inner Filter, zones map[string]zone.History) Filter {
 	return func(cam string, r Record, path []zone.Sample) Verdict {
-		if zone.Ignorable(zones[cam], path) {
+		if zone.Ignorable(zones[cam].At(r.TS), path) {
 			return Fail
 		}
 		if inner == nil {

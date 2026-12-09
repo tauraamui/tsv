@@ -108,7 +108,9 @@ func TestLookup(t *testing.T) {
 	other.Name = "drive"
 	Save(s, "cam3", []Zone{other})
 	got, err := Lookup(s, []string{"cam1", "cam2", "cam3"}, "drive")
-	if err != nil || len(got) != 2 || got["cam1"].Name != "Drive" || got["cam3"].Name != "drive" {
+	z1, _ := got["cam1"].Find(0, "drive")
+	z3, _ := got["cam3"].Find(0, "drive")
+	if err != nil || len(got) != 2 || z1.Name != "Drive" || z3.Name != "drive" {
 		t.Fatalf("%+v %v", got, err)
 	}
 	if _, err := Lookup(s, []string{"cam2"}, "drive"); !errors.Is(err, ErrNoZone) {

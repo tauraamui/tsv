@@ -92,7 +92,7 @@ See `format.go` for exact offsets.
 | `cmd/tsvdetect` | offline detector: decodes stored motion events (ffmpeg, VAAPI), runs YOLOX-s via ONNX Runtime, annotates people, vehicles and animals, and embeds crops of them for search |
 | `tsv/search` | the search sidecars (`<HH>.vec` beside each hour file: vector + JPEG crop per record, append-only, CRC'd) and ranking (pure Go) |
 | `tsv/clip` | MobileCLIP-S2 image and text models via ONNX Runtime, CLIP's BPE tokenizer, crop preparation |
-| `tsv/zone` | named areas of a camera's picture (`<root>/<camera>/zones.json`), polygon tests (pure Go) |
+| `tsv/zone` | named areas of a camera's picture (`<root>/<camera>/zones.json`), with a set for each view the camera has had; polygon tests (pure Go) |
 
 The format and recorder use no cgo and no third-party modules. `tsvdetect`
 and `tsvctl` use `github.com/yalue/onnxruntime_go` (pinned to v1.37.0, the
@@ -238,6 +238,20 @@ Footage analysed before paths has only its three crops: "was in" uses
 them, the others leave it out and say how many sightings they could not
 check. Zones are applied when searching, never when detecting, so a new or
 redrawn zone covers everything already indexed.
+
+When the camera is moved, its old zones no longer fit the new view, but
+they still fit everything recorded before. Redraw them with **The camera
+moved** ticked in the editor: the new zones start at the time on screen,
+and footage from before keeps the zones drawn for it, for searches, the
+ignore check, paths and the zones drawn over the video. The page plays on
+across the change, swapping zones as it goes. Saving without the tick
+changes the zones of the footage on screen, for the whole stretch they
+cover; **Use the earlier zones here** drops a set (Undo puts it back).
+The file keeps the current zones at the top, which is all the live
+overlays read, and the earlier sets after them (`"earlier": [{"from": ms,
+"zones": [...]}]`); `GET /api/zones` gives every set as `sets`, and
+`POST /api/zones` takes `from` to start a set, `set` to change one and
+`merge` to drop one.
 
 ```sh
 tsvctl search -zone "front drive" -how cross "person walking"

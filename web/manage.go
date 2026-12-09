@@ -39,15 +39,17 @@ type Entry struct {
 	Time   time.Time `json:"time"`
 	User   string    `json:"user"` // Tailscale login, or "local"
 	Name   string    `json:"name,omitempty"`
-	Action string    `json:"action"` // hide, restore, bookmark, zones
+	Action string    `json:"action"` // hide, restore, bookmark, zones, zones from, zones merge
 	Cam    string    `json:"cam"`
 	ID     string    `json:"id,omitempty"`
 	Kind   string    `json:"kind,omitempty"`
 	Start  int64     `json:"start,omitempty"` // ms
 	End    int64     `json:"end,omitempty"`   // ms
 	Note   string    `json:"note,omitempty"`
-	// zones: the camera's whole set as saved.
+	// zones, "zones from", "zones merge": the set as saved (none for a
+	// merge), and when the set starts (ms; 0: the first).
 	Zones []zone.Zone `json:"zones,omitempty"`
+	Set   int64       `json:"set,omitempty"`
 }
 
 // audit is the append-only log plus, per event, the latest change and the

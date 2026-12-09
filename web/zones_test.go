@@ -21,7 +21,7 @@ func TestZones(t *testing.T) {
 	f := &fakeEmbedder{}
 	h := Handler(store, Options{AuditLog: logPath, Writers: []string{"local"}, Search: f})
 
-	if w := get(t, h, "/api/zones?cam=cam1"); w.Code != 200 || strings.TrimSpace(w.Body.String()) != `{"zones":[]}` {
+	if w := get(t, h, "/api/zones?cam=cam1"); w.Code != 200 || strings.TrimSpace(w.Body.String()) != `{"from":0,"sets":[],"zones":[]}` {
 		t.Errorf("no zones: %d %s", w.Code, w.Body.String())
 	}
 	if w := get(t, h, "/api/zones?cam=../x"); w.Code != http.StatusBadRequest {
@@ -207,5 +207,54 @@ func TestZones(t *testing.T) {
 	}
 	if w := get(t, h, fmt.Sprintf("/api/paths?cam=cam1&from=%d&to=%d", lo, lo+2*3600e3)); w.Code != http.StatusBadRequest {
 		t.Errorf("two hours of paths: %d", w.Code)
+	}
+
+	// The camera is moved between the two walks, and the zones redrawn
+	// for the new view with no pavement: the first walk keeps the zones it
+	// had, the second gets the new ones.
+	moved := (a + b) / 2 / 1e6
+	if w := post(t, h, "/api/zones", fmt.Sprintf(`{"cam":"cam1","from":%d,"zones":[{"name":"drive","poly":[[0,0.6],[1,0.6],[1,1],[0,1]]}]}`, moved)); w.Code != 200 {
+		t.Fatalf("zones from the move: %d %s", w.Code, w.Body.String())
+	}
+	var zr struct {
+		Zones []zone.Zone
+		From  int64
+		Sets  []zone.Set
+	}
+	json.Unmarshal(get(t, h, "/api/zones?cam=cam1").Body.Bytes(), &zr)
+	if len(zr.Zones) != 1 || zr.From != moved || len(zr.Sets) != 2 || zr.Sets[0].From != 0 || len(zr.Sets[0].Zones) != 2 || zr.Sets[1].From != moved {
+		t.Fatalf("after the move: %+v", zr)
+	}
+	ignored = map[int64]bool{}
+	for _, e := range dayEvents(t, h, false) {
+		ignored[e.Start] = e.Ignored
+	}
+	if ignored[b/1e6] || ignored[a/1e6] {
+		t.Errorf("after the move, the second walk is on no pavement: %v", ignored)
+	}
+	ri.Results = nil
+	json.Unmarshal(get(t, h, "/api/search?q=pink&zone=pavement").Body.Bytes(), &ri)
+	if len(ri.Results) != 1 || ri.Results[0].Event.Start != a/1e6 {
+		t.Errorf("the pavement only existed before the move: %+v", ri.Results)
+	}
+	// Editing the earlier set by its start, then merging the new one away.
+	if w := post(t, h, "/api/zones", `{"cam":"cam1","set":0,"zones":[{"name":"pavement","poly":[[0,0.4],[1,0.4],[1,0.5],[0,0.5]],"ignore":true}]}`); w.Code != 200 {
+		t.Fatalf("edit the earlier set: %d %s", w.Code, w.Body.String())
+	}
+	if w := post(t, h, "/api/zones", `{"cam":"cam1","set":12345,"zones":[]}`); w.Code != http.StatusBadRequest {
+		t.Errorf("a set that does not exist: %d", w.Code)
+	}
+	if w := post(t, h, "/api/zones", fmt.Sprintf(`{"cam":"cam1","merge":true,"set":%d}`, moved)); w.Code != 200 {
+		t.Fatalf("merge: %d %s", w.Code, w.Body.String())
+	}
+	json.Unmarshal(get(t, h, "/api/zones?cam=cam1").Body.Bytes(), &zr)
+	if len(zr.Sets) != 1 || zr.Zones[0].Name != "pavement" || zr.From != 0 {
+		t.Errorf("after merging: %+v", zr)
+	}
+	if w := post(t, h, "/api/zones", fmt.Sprintf(`{"cam":"cam1","from":%d,"zones":[]}`, time.Now().Add(time.Hour).UnixMilli())); w.Code != http.StatusBadRequest {
+		t.Errorf("zones from the future: %d", w.Code)
+	}
+	if b, _ := os.ReadFile(logPath); !strings.Contains(string(b), `"action":"zones from"`) || !strings.Contains(string(b), fmt.Sprintf(`"set":%d`, moved)) {
+		t.Errorf("audit log: %s", b)
 	}
 }
