@@ -108,6 +108,12 @@ go build -o bin/ ./cmd/...
 
 # record (credentials from ~/.config/cctv/cam1.env: CAM1_HOST/USER/PASS)
 bin/tsvd -root /srv/cctv -cam cam1 -retain 72h
+# tsvd reboots the camera when it is sick for 8 of the last 10 minutes: the
+# stream stalls for over a second 3+ times a minute, brings under a frame a
+# second, or the camera's API stops answering. Night mode (12 fps, steady)
+# is not sick. After a reboot it waits 30 min before another, doubling up to
+# 6 h while it stays sick. -watchdog=false turns it off;
+# -watchdog-need / -watchdog-window tune it.
 
 export TSV_ROOT=/srv/cctv
 bin/tsvctl query -kind pedestrian -today          # list clips

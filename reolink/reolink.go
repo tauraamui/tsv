@@ -152,3 +152,9 @@ func (c *Client) Logout(ctx context.Context) {
 		c.token = ""
 	}
 }
+
+// Reboot restarts the camera. It drops off the network for a minute or so
+// (recording stops until it is back).
+func (c *Client) Reboot(ctx context.Context) error {
+	return c.authed(ctx, "Reboot", map[string]any{}, nil)
+}

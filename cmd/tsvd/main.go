@@ -34,6 +34,9 @@ func main() {
 		postroll = flag.Duration("postroll", 5*time.Second, "an event ends this long after the detector goes quiet")
 		retain   = flag.Duration("retain", 0, "delete hour files older than this (0 = keep)")
 		minFree  = flag.Int64("min-free-gb", 5, "delete oldest hour files while free space is below this")
+		watchOn  = flag.Bool("watchdog", true, "reboot the camera when its stream keeps stalling or its API stops answering")
+		watchN   = flag.Int("watchdog-need", 8, "sick minutes, out of the last -watchdog-window, before a reboot")
+		watchW   = flag.Int("watchdog-window", 10, "minutes the watchdog looks back over")
 	)
 	flag.Parse()
 	if *envFile == "" {
@@ -54,15 +57,22 @@ func main() {
 	store := tsv.Store{Root: *root}
 	rec := &tsv.Recorder{Store: store, Camera: *cam, Codec: tsv.CodecH264, Preroll: *preroll}
 	var mu sync.Mutex // guards rec
+	h := &health{}
 
 	if *detect {
-		go detectLoop(ctx, &reolink.Client{Host: host, User: user, Pass: pass}, rec, &mu, *poll, *postroll)
+		go detectLoop(ctx, &reolink.Client{Host: host, User: user, Pass: pass}, rec, &mu, *poll, *postroll, h)
+	}
+	if *watchOn {
+		w := &watchdog{MinGaps: 3, Window: *watchW, Need: *watchN, Grace: 5 * time.Minute,
+			Cooldown: 30 * time.Minute, MaxCooldown: 6 * time.Hour, Healed: 2 * time.Hour}
+		ctl := &reolink.Client{Host: host, User: user, Pass: pass}
+		go watch(ctx, h, w, ctl.Reboot)
 	}
 	go maintain(ctx, store, *cam, *retain, *minFree<<30, rec, &mu)
 
 	backoff := time.Second
 	for ctx.Err() == nil {
-		err := recordOnce(ctx, u, rec, &mu)
+		err := recordOnce(ctx, u, rec, &mu, h)
 		if ctx.Err() != nil {
 			break
 		}
@@ -83,7 +93,7 @@ func main() {
 	log.Print("stopped")
 }
 
-func recordOnce(ctx context.Context, u *url.URL, rec *tsv.Recorder, mu *sync.Mutex) error {
+func recordOnce(ctx context.Context, u *url.URL, rec *tsv.Recorder, mu *sync.Mutex, h *health) error {
 	c, err := rtsp.Dial(u.String())
 	if err != nil {
 		return err
@@ -102,11 +112,17 @@ func recordOnce(ctx context.Context, u *url.URL, rec *tsv.Recorder, mu *sync.Mut
 	var clock rtsp.Clock
 	var frames, bytes int
 	var keys int
+	var prev int64
 	lastLog := time.Now()
 	log.Printf("connected to %s (%s)", u.Redacted(), c.Codec)
 	return c.ReadAccessUnits(func(au rtsp.AccessUnit) error {
 		now := time.Now().UnixNano()
 		ts := clock.Wall(au.RTPTime, now)
+		h.frames.Add(1)
+		if prev != 0 && ts-prev > int64(LongGap) {
+			h.gaps.Add(1)
+		}
+		prev = ts
 		var flags uint8
 		if au.Key {
 			flags = tsv.FlagKey
@@ -166,7 +182,7 @@ func splitAnnexB(b []byte) [][]byte {
 	return out
 }
 
-func detectLoop(ctx context.Context, cam *reolink.Client, rec *tsv.Recorder, mu *sync.Mutex, every, postroll time.Duration) {
+func detectLoop(ctx context.Context, cam *reolink.Client, rec *tsv.Recorder, mu *sync.Mutex, every, postroll time.Duration, h *health) {
 	defer cam.Logout(context.Background())
 	ai := cam.SupportsAI(ctx)
 	log.Printf("detector: motion polling every %v (AI: %v)", every, ai)
@@ -185,11 +201,13 @@ func detectLoop(ctx context.Context, cam *reolink.Client, rec *tsv.Recorder, mu 
 		}
 		st, err := cam.Poll(ctx, ai)
 		if err != nil {
+			h.apiFail.Add(1)
 			if ctx.Err() == nil {
 				log.Printf("detector: %v", err)
 			}
 			continue
 		}
+		h.apiOK.Add(1)
 		now := time.Now()
 		for name, on := range st {
 			o := active[name]
