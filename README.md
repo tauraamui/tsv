@@ -238,6 +238,17 @@ tsvctl search -zone "front drive" -how cross "person walking"
 tsvctl search -zone "front door" -how stay -stay 30s "person"
 ```
 
+A zone can be marked **ignore** ("Ignore what stays in here" in the
+editor), for an area whose comings and goings are noise, like the road
+outside. An object that spent at least 75% of its path in ignore zones and
+never set foot in another zone is left out of the event list, the timeline
+and searches; a motion event is left out when every object seen during it
+was. The day's count says how many, and **Show ignored** brings them back
+(`ignored=1` in the API). Nothing is removed, and a search that names the
+zone ("car crossing the road") still finds them. On cam1 with the road
+marked, about half the vehicle events (124 of 241 over 5–8 Dec) and a tenth
+of the motion events drop out.
+
 The zone and the rule can also be written into the description: "person
 walking across my drive" searches people that crossed *front drive* for
 "person walking". A zone is named in full or by the end of its name if

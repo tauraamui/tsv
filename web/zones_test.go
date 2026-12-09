@@ -138,7 +138,44 @@ func TestZones(t *testing.T) {
 	if len(ru.Results) != 2 || len(ru.Understood) != 0 || f.asked[len(f.asked)-1] != "a photo of person walking across the drive" {
 		t.Errorf("parse=0: %+v, asked %q", ru, f.asked[len(f.asked)-1])
 	}
-	json.Unmarshal(get(t, h, "/api/search?q=pink").Body.Bytes(), &r)
+	// The other person only walked along the pavement above the drive;
+	// mark the pavement an ignore zone and they drop out.
+	var pave []zone.Sample
+	for i := 0; i <= 8; i++ {
+		pave = append(pave, zone.Sample{TS: b + int64(i)*250e6, X: 0.2 + 0.05*float32(i), Y: 0.45})
+	}
+	if err := search.Append(search.Path(store, "cam1", b), search.Record{TS: b, Event: b, Kind: tsv.KindPerson,
+		Model: search.ModelPath, Path: pave}); err != nil {
+		t.Fatal(err)
+	}
+	withPave := `{"cam":"cam1","zones":[{"name":"drive","poly":[[0,0.5],[1,0.5],[1,1],[0,1]]},
+		{"name":"pavement","poly":[[0,0.4],[1,0.4],[1,0.5],[0,0.5]],"ignore":true}]}`
+	if w := post(t, h, "/api/zones", withPave); w.Code != 200 {
+		t.Fatalf("save with an ignore zone: %d %s", w.Code, w.Body.String())
+	}
+	ignored := map[int64]bool{}
+	for _, e := range dayEvents(t, h, false) {
+		ignored[e.Start] = e.Ignored
+	}
+	if !ignored[b/1e6] || ignored[a/1e6] {
+		t.Errorf("ignored flags: %v (a %d, b %d)", ignored, a/1e6, b/1e6)
+	}
+	var ri struct{ Results []Result }
+	json.Unmarshal(get(t, h, "/api/search?q=pink").Body.Bytes(), &ri)
+	if len(ri.Results) != 1 || ri.Results[0].Event.Start != a/1e6 {
+		t.Errorf("ignored person still searched: %+v", ri.Results)
+	}
+	ri.Results = nil
+	json.Unmarshal(get(t, h, "/api/search?q=pink&ignored=1").Body.Bytes(), &ri)
+	if len(ri.Results) != 2 {
+		t.Errorf("ignored=1: %+v", ri.Results)
+	}
+	ri.Results = nil
+	json.Unmarshal(get(t, h, "/api/search?q=pink&zone=pavement").Body.Bytes(), &ri)
+	if len(ri.Results) != 2 { // both were on the pavement: the walker started there
+		t.Errorf("searching the ignore zone itself: %+v", ri.Results)
+	}
+	json.Unmarshal(get(t, h, "/api/search?q=pink&ignored=1").Body.Bytes(), &r)
 	if len(r.Results) != 2 || r.Results[0].Event.Start != b/1e6 {
 		t.Errorf("without zone %+v", r.Results)
 	}

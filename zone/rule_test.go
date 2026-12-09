@@ -78,3 +78,37 @@ func TestParseRule(t *testing.T) {
 		}
 	}
 }
+
+func TestIgnorable(t *testing.T) {
+	road := Zone{Name: "road", Poly: []Point{{0, 0.1}, {1, 0.1}, {1, 0.3}, {0, 0.3}}, Ignore: true}
+	zs := []Zone{drive, road}
+	along := walk(line([2]float32{0.02, 0.2}, [2]float32{0.98, 0.2}, 20)...)
+	if !Ignorable(zs, along) {
+		t.Error("car along the road not ignorable")
+	}
+	// A few samples wobble just off the road (at the picture's sides): still
+	// ignorable.
+	wobble := append([]Sample(nil), along...)
+	wobble[0].Y, wobble[1].Y, wobble[18].Y, wobble[19].Y = 0.31, 0.32, 0.33, 0.31
+	if !Ignorable(zs, wobble) {
+		t.Error("wobble across the road's edge counted")
+	}
+	// Mostly on the road but a step onto the drive: not.
+	step := append([]Sample(nil), along...)
+	step[10].Y = 0.55
+	if Ignorable(zs, step) {
+		t.Error("a step onto the drive ignored")
+	}
+	// Off the road and up the drive: not.
+	turn := walk(append(line([2]float32{0, 0.2}, [2]float32{0.45, 0.2}, 8), line([2]float32{0.45, 0.35}, [2]float32{0.45, 0.9}, 8)...)...)
+	if Ignorable(zs, turn) {
+		t.Error("car turning onto the drive ignored")
+	}
+	road.Ignore = false
+	if Ignorable([]Zone{drive, road}, along) || Ignorable(zs, nil) {
+		t.Error("ignorable without ignore zones or without a path")
+	}
+	if got := Ignoring(zs); len(got) != 1 || got[0].Name != "road" {
+		t.Errorf("Ignoring: %+v", got)
+	}
+}

@@ -71,6 +71,8 @@
   .listopts { display: flex; justify-content: space-between; align-items: center; padding: .3rem .6rem; color: var(--dim); font-size: 12px; border-bottom: 1px solid var(--line); }
   .listopts label { display: flex; gap: .3rem; align-items: center; cursor: pointer; }
   .listopts input { padding: 0; }
+  .listopts .opts { display: flex; gap: .8rem; }
+  .listopts label[hidden] { display: none; }
   #markForm { display: none; gap: .35rem; padding: 0 .6rem .5rem; justify-content: center; }
   #markForm.open { display: flex; }
   #markNote { flex: 1; max-width: 26rem; }
@@ -98,6 +100,7 @@
   #zoneEdit.open { display: flex; }
   #zoneName { width: 9rem; }
   #zoneColor { width: 2.4rem; padding: .1rem; height: 2rem; }
+  #zoneIgnoreL { display: flex; gap: .3rem; align-items: center; color: var(--dim); font-size: 13px; cursor: pointer; }
   #zoneHint { flex-basis: 100%; text-align: center; color: var(--dim); font-size: 12px; }
   #qZone[hidden], #qHow[hidden] { display: none; }
   .badge { font-size: 11px; color: var(--dim); border: 1px solid var(--line); border-radius: 4px; padding: 0 .25rem; margin-left: .3rem; }
@@ -141,6 +144,7 @@
       <button type="button" id="zoneNew">+ New zone</button>
       <input id="zoneName" maxlength="40" placeholder="Name, e.g. drive" aria-label="Zone name">
       <input id="zoneColor" type="color" aria-label="Zone colour">
+      <label id="zoneIgnoreL" title="Leave out events whose objects only move in here (traffic on a road), unless a search names the zone"><input type="checkbox" id="zoneIgnore"> Ignore what stays in here</label>
       <button type="button" id="zoneDel">Delete zone</button>
       <button type="button" id="zoneSave">Save</button>
       <button type="button" id="zoneCancel">Cancel</button>
@@ -179,7 +183,7 @@
       <ul class="events" id="resultList"></ul>
     </div>
     <div class="filters" id="filters"></div>
-    <div class="listopts"><label><input type="checkbox" id="showHidden"> Show hidden</label><span id="who"></span></div>
+    <div class="listopts"><span class="opts"><label><input type="checkbox" id="showHidden"> Show hidden</label><label id="showIgnoredL" title="Events whose objects only moved in ignore zones" hidden><input type="checkbox" id="showIgnored"> Show ignored</label></span><span id="who"></span></div>
     <ul class="events" id="events"></ul>
   </aside>
 </main>
@@ -197,6 +201,10 @@ let hidden = new Set(JSON.parse(localStorage.getItem("tsv.hidden") || "[]")); //
 let me = { canWrite: false, name: "" };
 let selected = "";      // id of the event last clicked
 $("showHidden").checked = localStorage.getItem("tsv.showHidden") === "1";
+$("showIgnored").checked = localStorage.getItem("tsv.showIgnored") === "1";
+// Events whose objects all stayed in ignore zones (the server flags them)
+// are left out unless Show ignored is ticked.
+const unignored = e => !e.ignored || $("showIgnored").checked;
 
 const kindColor = k => getComputedStyle(document.documentElement).getPropertyValue("--" + k).trim() || "#adb5bd";
 const pad = n => String(n).padStart(2, "0");
@@ -217,7 +225,7 @@ const cam = () => $("cam").value;
 const kindName = k => k === "manual" ? "bookmark" : k;
 const esc = s => String(s).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
 // Shown on the timelines and used by prev/next: not filtered out, not hidden.
-const visible = () => data.events.filter(e => !hidden.has(e.kind) && !e.hidden);
+const visible = () => data.events.filter(e => !hidden.has(e.kind) && !e.hidden && unignored(e));
 
 async function loadDay(ms) {
   loadZones();
@@ -227,8 +235,10 @@ async function loadDay(ms) {
   if (!r.ok) { status.textContent = (await r.text()).trim(); return; }
   data = await r.json();
   const covered = data.coverage.reduce((a, [s, e]) => a + e - s, 0);
-  const shown = data.events.filter(e => !e.hidden).length, gone = data.events.length - shown;
-  $("covText").textContent = `${(covered / HOUR).toFixed(1)} h recorded, ${shown} events${gone ? `, ${gone} hidden` : ""}`;
+  const kept = data.events.filter(e => !e.hidden), gone = data.events.length - kept.length;
+  const ign = kept.filter(e => e.ignored).length;
+  $("covText").textContent = `${(covered / HOUR).toFixed(1)} h recorded, ${kept.length - ign} events${ign ? `, ${ign} ignored` : ""}${gone ? `, ${gone} hidden` : ""}`;
+  $("showIgnoredL").hidden = !ign && !$("showIgnored").checked;
   renderFilters(); renderEvents(); renderTimelines();
 }
 
@@ -258,7 +268,7 @@ function goTo(ms) {
 
 function renderFilters() {
   const counts = {};
-  for (const e of data.events) if (!e.hidden) counts[e.kind] = (counts[e.kind] || 0) + 1;
+  for (const e of data.events) if (!e.hidden && unignored(e)) counts[e.kind] = (counts[e.kind] || 0) + 1;
   const f = $("filters"); f.replaceChildren();
   const kinds = Object.keys(counts).sort();
   if (!kinds.length) { f.textContent = "No events this day"; f.style.color = "var(--dim)"; return; }
@@ -279,7 +289,7 @@ function renderFilters() {
 
 function renderEvents() {
   const ul = $("events"); ul.replaceChildren();
-  const evs = data.events.filter(e => !hidden.has(e.kind)).reverse(); // newest first
+  const evs = data.events.filter(e => !hidden.has(e.kind) && unignored(e)).reverse(); // newest first
   if (!evs.length) { const li = document.createElement("li"); li.className = "empty"; li.textContent = "Nothing to show"; ul.append(li); return; }
   for (const e of evs) {
     const li = document.createElement("li");
@@ -290,7 +300,7 @@ function renderEvents() {
     // The thumbnail shows the middle of the event; the file runs from the
     // preroll to just after the end.
     li.innerHTML = `<span class="thumb"><img loading="lazy" alt="" src="thumb?cam=${c}&t=${Math.round((e.start + e.end) / 2)}" onerror="this.remove()"><span class="dot" style="background:${kindColor(e.kind)}"></span></span>
-      <span class="what"><span>${kindName(e.kind)}${e.annotated && e.kind !== "manual" ? '<span class="badge" title="added by the offline detector">late</span>' : ""}${e.ongoing ? '<span class="badge">ongoing</span>' : ""}${e.hidden ? '<span class="badge">hidden</span>' : ""}</span>
+      <span class="what"><span>${kindName(e.kind)}${e.annotated && e.kind !== "manual" ? '<span class="badge" title="added by the offline detector">late</span>' : ""}${e.ongoing ? '<span class="badge">ongoing</span>' : ""}${e.hidden ? '<span class="badge">hidden</span>' : ""}${e.ignored ? '<span class="badge" title="everything in it only moved in ignore zones">ignored</span>' : ""}</span>
         <span class="when">${hhmmss(e.start)}</span>
         ${e.note ? `<span class="note" title="${esc(e.note)}">${esc(e.note)}</span>` : ""}
         ${byLine(e)}</span>
@@ -367,6 +377,7 @@ async function runSearch(parse) {
   let where = zq ? ` that ${how.options[how.selectedIndex].text} ${zq}` : "";
   focusZone = zq; drawZones();
   if ($("showHidden").checked) url += "&hidden=1";
+  if ($("showIgnored").checked) url += "&ignored=1";
   document.querySelector("aside").classList.add("searching");
   const ul = $("resultList"); ul.replaceChildren();
   $("resultsText").textContent = "Searching…";
@@ -429,6 +440,10 @@ $("markForm").onsubmit = async ev => {
   hidden.delete("manual"); localStorage.setItem("tsv.hidden", JSON.stringify([...hidden]));
   if (midnight(t) === dayStart) await loadDay(dayStart);
   toast(`Bookmarked ${hhmmss(t)}`, () => setHidden(e, true));
+};
+$("showIgnored").onchange = () => {
+  localStorage.setItem("tsv.showIgnored", $("showIgnored").checked ? "1" : "0");
+  loadDay(dayStart);
 };
 $("showHidden").onchange = () => {
   localStorage.setItem("tsv.showHidden", $("showHidden").checked ? "1" : "0");
@@ -653,10 +668,11 @@ function drawZones() {
   };
   list.forEach((z, i) => {
     const pts = z.poly.map(px), col = zoneColor(z, i), sel = edit && edit.sel === i;
-    el("polygon", { points: pts.map(p => p.join(",")).join(" "), fill: col, "fill-opacity": sel ? .3 : .15,
+    const poly = el("polygon", { points: pts.map(p => p.join(",")).join(" "), fill: col, "fill-opacity": sel ? .3 : z.ignore ? .07 : .15,
       stroke: col, "stroke-width": sel ? 3 : 2, "stroke-linejoin": "round", "data-z": i });
+    if (z.ignore) poly.setAttribute("stroke-dasharray", "7 5");
     const top = pts.reduce((a, p) => p[1] < a[1] || (p[1] === a[1] && p[0] < a[0]) ? p : a);
-    el("text", { x: top[0] + 4, y: Math.max(top[1] - 6, 14), fill: col, class: "lbl" }).textContent = z.name;
+    el("text", { x: top[0] + 4, y: Math.max(top[1] - 6, 14), fill: col, class: "lbl" }).textContent = z.name + (z.ignore ? " (ignored)" : "");
   });
   const z = edit && list[edit.sel];
   if (!z) return;
@@ -684,7 +700,8 @@ $("zonesBtn").onclick = () => {
 // stored until Save.
 function syncEditor() {
   const z = edit && edit.zones[edit.sel];
-  $("zoneName").disabled = $("zoneColor").disabled = $("zoneDel").disabled = !z;
+  $("zoneName").disabled = $("zoneColor").disabled = $("zoneDel").disabled = $("zoneIgnore").disabled = !z;
+  $("zoneIgnore").checked = !!(z && z.ignore);
   $("zoneName").value = z ? z.name : "";
   $("zoneColor").value = z ? zoneColor(z, edit.sel) : "#ffffff";
   $("zoneHint").textContent = !edit ? "" :
@@ -715,11 +732,12 @@ function newZone() {
 $("zoneNew").onclick = () => { if (edit.zones.length >= 16) { status.textContent = "At most 16 zones"; return; } newZone(); syncEditor(); drawZones(); };
 $("zoneName").oninput = () => { const z = edit && edit.zones[edit.sel]; if (z) { z.name = $("zoneName").value; drawZones(); } };
 $("zoneColor").oninput = () => { const z = edit && edit.zones[edit.sel]; if (z) { z.color = $("zoneColor").value; drawZones(); } };
+$("zoneIgnore").onchange = () => { const z = edit && edit.zones[edit.sel]; if (z) { z.ignore = $("zoneIgnore").checked; drawZones(); } };
 $("zoneDel").onclick = () => { if (edit && edit.zones[edit.sel]) { edit.zones.splice(edit.sel, 1); edit.sel = -1; syncEditor(); drawZones(); } };
 $("zoneCancel").onclick = closeEdit;
 $("zoneSave").onclick = async () => {
   const body = { cam: edit.cam, zones: edit.zones.map((z, i) => ({ name: z.name.trim(), color: zoneColor(z, i),
-    poly: z.poly.map(p => p.map(c => Math.round(c * 1e4) / 1e4)) })) };
+    ignore: !!z.ignore, poly: z.poly.map(p => p.map(c => Math.round(c * 1e4) / 1e4)) })) };
   let r;
   try { r = await post("api/zones", body); } catch (err) { status.textContent = "Zones: " + err.message; return; }
   if (zoneCam === body.cam) { zones = r.zones; renderZoneSelect(); }

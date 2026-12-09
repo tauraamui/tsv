@@ -277,3 +277,37 @@ func (x *Index) Forget() {
 		}
 	}
 }
+
+// Paths returns the camera's object paths that overlap [from, to], oldest
+// first. The records are shared: read them, never change them.
+func (x *Index) Paths(camera string, from, to int64) ([]Record, error) {
+	var out []Record
+	for _, path := range Files(x.Store, camera, from-int64(time.Hour), to) {
+		c, err := x.load(path)
+		if err != nil {
+			return nil, err
+		}
+		for _, p := range c.paths {
+			if len(p.Path) > 0 && p.TS <= to && p.Path[len(p.Path)-1].TS >= from {
+				out = append(out, p)
+			}
+		}
+	}
+	sort.SliceStable(out, func(i, j int) bool { return out[i].TS < out[j].TS })
+	return out, nil
+}
+
+// SkipIgnored wraps a filter (nil: pass everything) so that crops of
+// objects whose path stayed in the ignore zones of their camera fail (see
+// zone.Ignorable). Crops without a path go on to the filter.
+func SkipIgnored(inner Filter, zones map[string][]zone.Zone) Filter {
+	return func(cam string, r Record, path []zone.Sample) Verdict {
+		if zone.Ignorable(zones[cam], path) {
+			return Fail
+		}
+		if inner == nil {
+			return Pass
+		}
+		return inner(cam, r, path)
+	}
+}

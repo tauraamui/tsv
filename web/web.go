@@ -19,7 +19,7 @@
 //	POST /api/hide {"cam", "id"}      hide an event (a tombstone; nothing is deleted)
 //	POST /api/restore {"cam", "id"}   bring a hidden event back
 //	POST /api/bookmark {"cam", "t", "note"}  mark an instant; returns the new event
-//	GET /api/search?q=[&cam=&from=&to=&kind=&zone=&how=&stay=&parse=&limit=&hidden=]
+//	GET /api/search?q=[&cam=&from=&to=&kind=&zone=&how=&stay=&parse=&limit=&hidden=&ignored=]
 //	                                  {"results": [...], "searched": {"crops", "oldest", "newest", "unchecked"}}:
 //	                                  what the detector saw, best match to the description first,
 //	                                  one per event (see package search); with zone, only objects
@@ -29,13 +29,17 @@
 //	                                  sightings left out for having no path to judge; the description
 //	                                  is read for a zone phrase ("across my drive") and a kind ("van")
 //	                                  unless parse=0, parameters given win, and "understood" says what
-//	                                  it took from the words: {"text", "zone", "how", "kind"}
+//	                                  it took from the words: {"text", "zone", "how", "kind"}; objects
+//	                                  that stayed in ignore zones are left out unless the search
+//	                                  keeps to a zone or says ignored=1
 //	GET /api/zones?cam=               {"zones": [{"name", "poly": [[x, y], ...], "color"}, ...]}
 //	                                  (x, y: 0..1 of the frame from its top left; see package zone)
 //	POST /api/zones {"cam", "zones"}  replace the camera's zones
 //	GET /crop?cam=&t=&o=              a search result's JPEG
 //
-// /api/day?...&hidden=1 also lists hidden events, flagged "hidden". Writes
+// /api/day?...&hidden=1 also lists hidden events, flagged "hidden". Events
+// whose objects all stayed in the camera's ignore zones are flagged
+// "ignored"; the page leaves them out unless asked. Writes
 // must be JSON; each one is appended to the audit log with who made it.
 //
 // It has no login of its own: listen on localhost and reach it through
@@ -280,9 +284,10 @@ type Event struct {
 	Ongoing    bool    `json:"ongoing,omitempty"`
 	Annotated  bool    `json:"annotated,omitempty"` // added after recording (detector or by hand)
 	Hidden     bool    `json:"hidden,omitempty"`
-	Note       string  `json:"note,omitempty"` // a bookmark's note
-	By         string  `json:"by,omitempty"`   // who bookmarked it
-	Last       *Change `json:"last,omitempty"` // the latest hide, restore or bookmark
+	Ignored    bool    `json:"ignored,omitempty"` // every object in it stayed in ignore zones
+	Note       string  `json:"note,omitempty"`    // a bookmark's note
+	By         string  `json:"by,omitempty"`      // who bookmarked it
+	Last       *Change `json:"last,omitempty"`    // the latest hide, restore or bookmark
 }
 
 // Change is who last changed an event, and when.
@@ -348,12 +353,16 @@ func (s *server) day(w http.ResponseWriter, r *http.Request) {
 	for _, sp := range spans {
 		cov = append(cov, [2]int64{ms(sp.Start), ms(sp.End)})
 	}
-	evs := make([]Event, 0, len(clips)+len(gone))
-	for _, c := range clips {
-		evs = append(evs, s.event(c, false))
+	ig, err := s.ignorer(cam, from-int64(time.Minute), to)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
 	}
-	for _, c := range gone {
-		evs = append(evs, s.event(c, true))
+	evs := make([]Event, 0, len(clips)+len(gone))
+	for i, c := range append(clips, gone...) {
+		e := s.event(c, i >= len(clips))
+		e.Ignored = ig.ignored(c)
+		evs = append(evs, e)
 	}
 	sort.SliceStable(evs, func(i, j int) bool { return evs[i].Start < evs[j].Start })
 	writeJSON(w, map[string]any{"coverage": cov, "events": evs})

@@ -43,6 +43,10 @@ type Zone struct {
 	Name  string  `json:"name"`
 	Poly  []Point `json:"poly"`
 	Color string  `json:"color,omitempty"` // #rrggbb, for drawing it
+	// Ignore marks an area whose comings and goings are noise (the road
+	// outside): an object that stays in such zones is left out of the
+	// event list and of searches that do not name the zone. See Ignorable.
+	Ignore bool `json:"ignore,omitempty"`
 }
 
 type file struct {
@@ -233,4 +237,50 @@ func Names(s tsv.Store, cameras []string) ([]string, error) {
 		}
 	}
 	return out, nil
+}
+
+// IgnorePercent is how much of a path must lie in ignore zones for the
+// object to count as ignorable: not all, since a box's foot wobbles across
+// a zone's edge from frame to frame, most of all where the object comes
+// into the picture or leaves it (on cam1, cars driving the length of the
+// road spend 80-89% of their path in it).
+const IgnorePercent = 75
+
+// Ignoring returns the zones marked Ignore.
+func Ignoring(zones []Zone) []Zone {
+	var out []Zone
+	for _, z := range zones {
+		if z.Ignore {
+			out = append(out, z)
+		}
+	}
+	return out
+}
+
+// Ignorable reports whether an object with this path stayed in the
+// ignore zones among zones (at least IgnorePercent of its samples) and
+// never set foot in one of the others: a car that turns off the road onto
+// the drive is never ignorable. With no ignore zones, or no path, nothing
+// is.
+func Ignorable(zones []Zone, path []Sample) bool {
+	if len(path) == 0 || len(Ignoring(zones)) == 0 {
+		return false
+	}
+	in := 0
+	for _, s := range path {
+		ignored := false
+		for _, z := range zones {
+			if !z.Contains(s.X, s.Y) {
+				continue
+			}
+			if !z.Ignore {
+				return false
+			}
+			ignored = true
+		}
+		if ignored {
+			in++
+		}
+	}
+	return in*100 >= IgnorePercent*len(path)
 }

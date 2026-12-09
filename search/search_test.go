@@ -171,6 +171,25 @@ func TestPaths(t *testing.T) {
 	if hits, seen := q(top, zone.Stay); len(hits) != 0 || seen.Unchecked != 1 {
 		t.Errorf("stay without a path: %+v %+v", hits, seen)
 	}
+	// The walker's whole path lies in an ignore zone: skipped unless the
+	// search keeps to a zone (then the filter alone decides).
+	lane := []zone.Zone{{Name: "lane", Poly: []zone.Point{{0, 0.7}, {1, 0.7}, {1, 0.9}, {0, 0.9}}, Ignore: true}}
+	all := func(string, Record, []zone.Sample) Verdict { return Pass }
+	hits, _, _ := x.Query([]string{"cam1"}, t0, t0+int64(time.Hour), 0, SkipIgnored(nil, map[string][]zone.Zone{"cam1": lane}), vec(1), 10)
+	if len(hits) != 1 || hits[0].Event != other.Event {
+		t.Errorf("ignored walker still found: %+v", hits)
+	}
+	hits, _, _ = x.Query([]string{"cam1"}, t0, t0+int64(time.Hour), 0, SkipIgnored(all, nil), vec(1), 10)
+	if len(hits) != 2 {
+		t.Errorf("no ignore zones: %+v", hits)
+	}
+	if ps, err := x.Paths("cam1", t0+3e9, t0+3e9); err != nil || len(ps) != 1 || len(ps[0].Path) != 21 {
+		t.Errorf("Paths: %d %v", len(ps), err)
+	}
+	if ps, _ := x.Paths("cam1", t0+int64(time.Minute), t0+int64(2*time.Minute)); len(ps) != 0 {
+		t.Errorf("Paths after the walk: %d", len(ps))
+	}
+
 	// Written again (-reanalyse) with a shorter path: the newer one wins.
 	p.Path = walk[:5]
 	Append(path10, p)
