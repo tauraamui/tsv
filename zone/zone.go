@@ -224,6 +224,38 @@ func Ignoring(zones []Zone) []Zone {
 	return out
 }
 
+// IgnoreMask is a cols × rows grid over the picture, row by row from the
+// top left, true for each cell an ignore zone covers any of (its centre or
+// a corner): where a camera's own motion detection should not look. Cells
+// the zone only clips are included, since a light at the zone's edge would
+// still set off the camera.
+func IgnoreMask(zones []Zone, cols, rows int) []bool {
+	ign := Ignoring(zones)
+	out := make([]bool, cols*rows)
+	if len(ign) == 0 {
+		return out
+	}
+	cw, ch := 1/float32(cols), 1/float32(rows)
+	for r := 0; r < rows; r++ {
+		for c := 0; c < cols; c++ {
+			// Corners pulled in a little, so a zone that only touches a
+			// cell's edge does not take it.
+			x0, y0, x1, y1 := (float32(c)+0.02)*cw, (float32(r)+0.02)*ch, (float32(c)+0.98)*cw, (float32(r)+0.98)*ch
+			pts := [][2]float32{{(x0 + x1) / 2, (y0 + y1) / 2}, {x0, y0}, {x1, y0}, {x0, y1}, {x1, y1}}
+		cell:
+			for _, z := range ign {
+				for _, p := range pts {
+					if z.Contains(p[0], p[1]) {
+						out[r*cols+c] = true
+						break cell
+					}
+				}
+			}
+		}
+	}
+	return out
+}
+
 // Ignorable reports whether an object with this path stayed in the
 // ignore zones among zones (at least IgnorePercent of its samples) and
 // never set foot in one of the others: a car that turns off the road onto

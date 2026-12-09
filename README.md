@@ -265,7 +265,21 @@ never set foot in another zone is left out of the event list, the timeline
 and searches; a motion event is left out when every object seen during it
 was. The day's count says how many, and **Show ignored** brings them back
 (`ignored=1` in the API). Nothing is removed, and a search that names the
-zone ("car crossing the road") still finds them. On cam1 with the road
+zone ("car crossing the road") still finds them.
+
+The camera's own motion detection is kept out of ignore zones too, since
+TSV cannot tell where in the picture a motion event was (only the objects
+the detector followed have a position): flickering lights in a window
+would otherwise hold a motion event open all evening. tsvd turns off
+every cell of the camera's motion grid (80 × 60 on cam1) that an ignore
+zone covers any of, within 15 s of the zones being saved, and turns them
+back on when the zone goes or stops being an ignore zone. What the camera
+watched before, and any change made in the camera's own app since, is
+kept in `<root>/<camera>/motion-area.json`, so only TSV's own masks come
+and go; the camera is checked every 10 minutes in case it was reset.
+`tsvd -mask-ignore=false` leaves the camera's motion area alone. Marking
+the road an ignore zone would also stop the camera reporting motion
+there; the detector still sees what moves on it. On cam1 with the road
 marked, about half the vehicle events (124 of 241 over 5–8 Dec) and a tenth
 of the motion events drop out.
 

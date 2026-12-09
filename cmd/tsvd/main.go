@@ -29,6 +29,7 @@ func main() {
 		stream   = flag.String("stream", "main", "main or sub")
 		path     = flag.String("path", "", "RTSP path (default Reolink h264Preview_01_<stream>)")
 		detect   = flag.Bool("detect", true, "poll the camera's motion/AI state for events")
+		maskArea = flag.Bool("mask-ignore", true, "keep the camera's own motion detection out of ignore zones")
 		poll     = flag.Duration("poll", 500*time.Millisecond, "detector poll interval")
 		preroll  = flag.Duration("preroll", 5*time.Second, "footage kept before an event")
 		postroll = flag.Duration("postroll", 5*time.Second, "an event ends this long after the detector goes quiet")
@@ -61,6 +62,9 @@ func main() {
 
 	if *detect {
 		go detectLoop(ctx, &reolink.Client{Host: host, User: user, Pass: pass}, rec, &mu, *poll, *postroll, h)
+	}
+	if *maskArea {
+		go motionAreaLoop(ctx, &reolink.Client{Host: host, User: user, Pass: pass}, store, *cam)
 	}
 	if *watchOn {
 		w := &watchdog{MinGaps: 3, Window: *watchW, Need: *watchN, Grace: 5 * time.Minute,
