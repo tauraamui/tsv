@@ -288,6 +288,14 @@ was. The day's count says how many, and **Show ignored** brings them back
 (`ignored=1` in the API). Nothing is removed, and a search that names the
 zone ("car crossing the road") still finds them.
 
+The camera's motion events that tsvdetect has examined and found no
+person, vehicle or animal in (insects or snow lit by the camera's
+infrared, rain, shadows) are left out the same way: the day's count says
+how many had nothing found, and **Show nothing found** brings them back,
+badged. Motion not yet examined stays in the list until tsvdetect gets to
+it (about a minute after it ends). They cost nothing to keep: the footage
+is recorded either way, and the detector has already looked.
+
 The camera's own motion detection is kept out of ignore zones too, since
 TSV cannot tell where in the picture a motion event was (only the objects
 the detector followed have a position): flickering lights in a window

@@ -373,7 +373,7 @@
       <ul class="events" id="resultList"></ul>
     </div>
     <div class="filters" id="filters"></div>
-    <div class="listopts"><span class="opts"><label><input type="checkbox" id="showHidden"> Show hidden</label><label id="showIgnoredL" title="Events whose objects only moved in ignore zones" hidden><input type="checkbox" id="showIgnored"> Show ignored</label></span><span id="who"></span></div>
+    <div class="listopts"><span class="opts"><label><input type="checkbox" id="showHidden"> Show hidden</label><label id="showIgnoredL" title="Events whose objects only moved in ignore zones" hidden><input type="checkbox" id="showIgnored"> Show ignored</label><label id="showEmptyL" title="The camera's motion where the detector found no person, vehicle or animal: insects or snow in its infrared, rain, shadows" hidden><input type="checkbox" id="showEmpty"> Show nothing found</label></span><span id="who"></span></div>
     <ul class="events" id="events"></ul>
   </aside>
 </main>
@@ -411,9 +411,11 @@ let me = { canWrite: false, name: "" };
 let selected = "";      // id of the event last clicked
 $("showHidden").checked = localStorage.getItem("tsv.showHidden") === "1";
 $("showIgnored").checked = localStorage.getItem("tsv.showIgnored") === "1";
-// Events whose objects all stayed in ignore zones (the server flags them)
-// are left out unless Show ignored is ticked.
-const unignored = e => !e.ignored || $("showIgnored").checked;
+$("showEmpty").checked = localStorage.getItem("tsv.showEmpty") === "1";
+// Events whose objects all stayed in ignore zones, and camera motion the
+// detector found nothing in (the server flags both), are left out unless
+// Show ignored / Show nothing found is ticked.
+const unignored = e => (!e.ignored || $("showIgnored").checked) && (!e.empty || $("showEmpty").checked);
 
 const kindColor = k => getComputedStyle(document.documentElement).getPropertyValue("--" + k).trim() || "#adb5bd";
 const pad = n => String(n).padStart(2, "0");
@@ -445,9 +447,10 @@ async function loadDay(ms) {
   data = await r.json();
   const covered = data.coverage.reduce((a, [s, e]) => a + e - s, 0);
   const kept = data.events.filter(e => !e.hidden), gone = data.events.length - kept.length;
-  const ign = kept.filter(e => e.ignored).length;
-  $("covText").textContent = `${(covered / HOUR).toFixed(1)} h recorded, ${kept.length - ign} events${ign ? `, ${ign} ignored` : ""}${gone ? `, ${gone} hidden` : ""}`;
+  const ign = kept.filter(e => e.ignored).length, emp = kept.filter(e => e.empty && !e.ignored).length;
+  $("covText").textContent = `${(covered / HOUR).toFixed(1)} h recorded, ${kept.length - ign - emp} events${emp ? `, ${emp} with nothing found` : ""}${ign ? `, ${ign} ignored` : ""}${gone ? `, ${gone} hidden` : ""}`;
   $("showIgnoredL").hidden = !ign && !$("showIgnored").checked;
+  $("showEmptyL").hidden = !emp && !$("showEmpty").checked;
   renderFilters(); renderEvents(); renderTimelines(); syncZoneSet();
 }
 
@@ -512,7 +515,7 @@ function renderEvents() {
     // The thumbnail shows the middle of the event; the file runs from the
     // preroll to just after the end.
     li.innerHTML = `<span class="thumb"><img loading="lazy" alt="" src="thumb?cam=${c}&t=${Math.round((e.start + e.end) / 2)}" onerror="this.remove()"><span class="dot" style="background:${kindColor(e.kind)}"></span></span>
-      <span class="what"><span>${kindName(e.kind)}${e.annotated && e.kind !== "manual" ? '<span class="badge" title="added by the offline detector">late</span>' : ""}${e.ongoing ? '<span class="badge">ongoing</span>' : ""}${e.hidden ? '<span class="badge">hidden</span>' : ""}${e.ignored ? '<span class="badge" title="everything in it only moved in ignore zones">ignored</span>' : ""}</span>
+      <span class="what"><span>${kindName(e.kind)}${e.annotated && e.kind !== "manual" ? '<span class="badge" title="added by the offline detector">late</span>' : ""}${e.ongoing ? '<span class="badge">ongoing</span>' : ""}${e.hidden ? '<span class="badge">hidden</span>' : ""}${e.ignored ? '<span class="badge" title="everything in it only moved in ignore zones">ignored</span>' : ""}${e.empty ? '<span class="badge" title="the detector found no person, vehicle or animal in it">nothing found</span>' : ""}</span>
         <span class="when">${hhmmss(e.start)}</span>
         ${e.note ? `<span class="note" title="${esc(e.note)}">${esc(e.note)}</span>` : ""}
         ${byLine(e)}</span>
@@ -668,6 +671,10 @@ $("markForm").onsubmit = async ev => {
 };
 $("showIgnored").onchange = () => {
   localStorage.setItem("tsv.showIgnored", $("showIgnored").checked ? "1" : "0");
+  loadDay(dayStart);
+};
+$("showEmpty").onchange = () => {
+  localStorage.setItem("tsv.showEmpty", $("showEmpty").checked ? "1" : "0");
   loadDay(dayStart);
 };
 $("showHidden").onchange = () => {

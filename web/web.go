@@ -60,7 +60,8 @@
 //
 // /api/day?...&hidden=1 also lists hidden events, flagged "hidden". Events
 // whose objects all stayed in the camera's ignore zones are flagged
-// "ignored"; the page leaves them out unless asked. Writes
+// "ignored", and the camera's motion the detector looked at and found
+// nothing in "empty"; the page leaves both out unless asked. Writes
 // must be JSON; each one is appended to the audit log with who made it.
 //
 // It has no login of its own: listen on localhost and reach it through
@@ -354,6 +355,7 @@ type Event struct {
 	Annotated  bool    `json:"annotated,omitempty"` // added after recording (detector or by hand)
 	Hidden     bool    `json:"hidden,omitempty"`
 	Ignored    bool    `json:"ignored,omitempty"` // every object in it stayed in ignore zones
+	Empty      bool    `json:"empty,omitempty"`   // camera motion the detector examined and found nothing in
 	Note       string  `json:"note,omitempty"`    // a bookmark's note
 	By         string  `json:"by,omitempty"`      // who bookmarked it
 	Last       *Change `json:"last,omitempty"`    // the latest hide, restore or bookmark
@@ -431,6 +433,7 @@ func (s *server) day(w http.ResponseWriter, r *http.Request) {
 	for i, c := range append(clips, gone...) {
 		e := s.event(c, i >= len(clips))
 		e.Ignored = ig.ignored(c)
+		e.Empty = empty(c, clips)
 		evs = append(evs, e)
 	}
 	sort.SliceStable(evs, func(i, j int) bool { return evs[i].Start < evs[j].Start })
@@ -456,6 +459,29 @@ func (s *server) day(w http.ResponseWriter, r *http.Request) {
 	}
 	sort.Strings(stillNow)
 	writeJSON(w, map[string]any{"coverage": cov, "events": evs, "night": nights, "nightNow": nightNow, "still": still, "stillNow": stillNow})
+}
+
+// emptySlack is how far apart a detection may be from a motion event and
+// still count as what moved in it.
+const emptySlack = 2 * time.Second
+
+// empty reports whether c is the camera's motion that the offline detector
+// has examined and found no object in: no detection in all (the events not
+// hidden; a detection hidden as wrong does not count) overlaps it. Insects and snow lit up by the
+// camera's infrared, rain, shadows.
+func empty(c tsv.Clip, all []tsv.Clip) bool {
+	if c.Kind != tsv.KindMotion || c.Annotated || c.Analysed == 0 || c.Ongoing {
+		return false
+	}
+	for _, o := range all {
+		if !o.Annotated || o.Kind == tsv.KindMotion || o.Kind == tsv.KindManual {
+			continue
+		}
+		if o.Start <= c.End+int64(emptySlack) && o.End >= c.Start-int64(emptySlack) {
+			return false
+		}
+	}
+	return true
 }
 
 // LiveIdle is how long /live waits for a frame before giving up.
