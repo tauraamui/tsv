@@ -167,6 +167,17 @@ download is at most an hour. Keys: Space play/pause, ←/→ 10 s (Shift:
 1 min), `[` `]` previous/next event, C clip (I/O: start/end at the
 playhead), M bookmark, Esc closes a panel.
 
+**Storage** (beside Footage in the header, or `#storage`) shows the store's
+disk: what each camera keeps, what else is on it, what is free and the
+space tsvd always leaves free (`-min-free-gb`); how many days are kept,
+the recording rate over the last 24 hours, whether the retention period
+(`-retain`) fits on the disk at that rate, and when the next hour goes.
+Below it, every hour on disk as a grid, coloured by size, with gaps (bar
+height is how much of the hour was recorded), the hours due to go within a
+day, and the hours tsvd removed and why. tsvd writes its policy and
+removals to `<root>/<cam>/storage.json` (see `tsv.Retention`) at each
+5-minute check.
+
 ```sh
 journalctl --user -u tsvd@cam1 -f
 systemctl --user restart tsvd@cam1   # after go install ./cmd/...

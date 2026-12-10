@@ -52,6 +52,11 @@
 //	                                  between from and to (at most an hour apart); t in Unix ms,
 //	                                  x, y where its feet were (as for zones)
 //	GET /crop?cam=&t=&o=              a search result's JPEG
+//	GET /api/storage                  {"disk": {"total", "used", "avail"}, "thumbs", "cams": [{"cam",
+//	                                  "bytes", "search", "other", "hours": [[start, bytes, search bytes,
+//	                                  seconds recorded], ...], "policy": {"retain" (ns), "minFree",
+//	                                  "sweep", "removed": [...]}}]}: what the store keeps and how it
+//	                                  makes room (policy as the recorder wrote it, see tsv.Retention)
 //
 // /api/day?...&hidden=1 also lists hidden events, flagged "hidden". Events
 // whose objects all stayed in the camera's ignore zones are flagged
@@ -131,6 +136,7 @@ func Handler(store tsv.Store, opts Options) http.Handler {
 	mux.HandleFunc("GET /api/zones", s.zones)
 	mux.HandleFunc("POST /api/zones", s.saveZones)
 	mux.HandleFunc("GET /api/paths", s.paths)
+	mux.HandleFunc("GET /api/storage", s.storage)
 	sub, _ := fs.Sub(static, "static")
 	mux.Handle("GET /", http.FileServerFS(sub))
 	return mux
@@ -145,6 +151,7 @@ type server struct {
 	embedder Embedder
 	index    *search.Index
 	zoneMu   sync.Mutex // one zone save at a time
+	secs     hourSecs   // /api/storage: seconds recorded in closed hour files
 }
 
 func writeJSON(w http.ResponseWriter, v any) {

@@ -249,6 +249,12 @@ func maintain(ctx context.Context, store tsv.Store, cam string, retain time.Dura
 	t := time.NewTicker(5 * time.Second)
 	defer t.Stop()
 	var n int
+	// What it does goes in the camera's storage file for the web page.
+	pol, _, err := store.ReadRetention(cam)
+	if err != nil {
+		log.Printf("retention: %v (starting a new storage file)", err)
+	}
+	pol.Retain, pol.MinFree = retain, minFree
 	for {
 		select {
 		case <-ctx.Done():
@@ -274,13 +280,32 @@ func maintain(ctx context.Context, store tsv.Store, cam string, retain time.Dura
 			if !old && freeBytes(store.Root) >= minFree {
 				break
 			}
+			vec := strings.TrimSuffix(f, ".tsv") + ".vec" // tsvdetect's search crops for it
+			size := fileSize(f) + fileSize(vec)
 			if err := os.Remove(f); err == nil {
 				log.Printf("retention: removed %s", f)
-				os.Remove(strings.TrimSuffix(f, ".tsv") + ".vec") // tsvdetect's search crops for it
-				os.Remove(filepath.Dir(f))                        // only succeeds once the day is empty
+				os.Remove(vec)
+				os.Remove(filepath.Dir(f)) // only succeeds once the day is empty
+				why := "space"
+				if old {
+					why = "age"
+				}
+				pol.Removed = append(pol.Removed, tsv.Removal{Hour: fileHour(f).UnixMilli(), Bytes: size, At: time.Now().UnixMilli(), Why: why})
 			}
 		}
+		pol.Sweep = time.Now().UnixMilli()
+		if err := store.WriteRetention(cam, pol); err != nil {
+			log.Printf("retention: %v", err)
+		}
 	}
+}
+
+func fileSize(path string) int64 {
+	st, err := os.Stat(path)
+	if err != nil {
+		return 0
+	}
+	return st.Size()
 }
 
 func fileHour(path string) time.Time {
