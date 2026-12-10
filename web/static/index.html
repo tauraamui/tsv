@@ -150,7 +150,7 @@
       <input id="zoneName" maxlength="40" placeholder="Name, e.g. drive" aria-label="Zone name">
       <input id="zoneColor" type="color" aria-label="Zone colour">
       <label id="zoneIgnoreL" title="Leave out events whose objects only move in here (traffic on a road), unless a search names the zone; the camera's own motion detection stops looking here too (Christmas lights in a window)"><input type="checkbox" id="zoneIgnore"> Ignore what stays in here</label>
-      <label id="zoneNightL" title="Only ignore it while the camera is in night vision (lights in a window): by day the zone is as if it were not there"><input type="checkbox" id="zoneNight"> Only at night</label>
+      <label id="zoneNightL" title="Only ignore it while the camera is in night vision (lights in a window) and something keeps moving in it: by day, and a few minutes after the lights go off, the zone is as if it were not there"><input type="checkbox" id="zoneNight"> Only at night</label>
       <button type="button" id="zoneDel">Delete zone</button>
       <span id="zoneSetInfo"></span>
       <label id="zoneMovedL" title="Footage from before keeps the zones drawn for the old view"><input type="checkbox" id="zoneMoved"> The camera moved: these zones start at <span id="zoneMovedAt"></span></label>
@@ -205,7 +205,7 @@ const HOUR = 3600e3;
 
 let start = 0;          // Unix ms of the keyframe the current stream starts at
 let dayStart = 0;       // local midnight of the day shown, Unix ms
-let data = { coverage: [], events: [], night: [] };
+let data = { coverage: [], events: [], night: [], still: {}, stillNow: [] };
 let hidden = new Set(JSON.parse(localStorage.getItem("tsv.hidden") || "[]")); // kinds filtered out
 let me = { canWrite: false, name: "" };
 let selected = "";      // id of the event last clicked
@@ -689,6 +689,12 @@ function isNight(ms) {
   // past what it said (live view).
   return n.some(([s, e]) => ms >= s && ms <= e) || (!!data.nightNow && !!last && ms > last[1] && ms - last[1] < 10 * 60e3);
 }
+// Whether nothing was moving in the night-only zone called name at ms: it
+// stood down (the lights went off).
+function isStill(name, ms) {
+  const k = name.toLowerCase(), sp = (data.still || {})[k] || [], last = sp[sp.length - 1];
+  return sp.some(([s, e]) => ms >= s && ms <= e) || ((data.stillNow || []).includes(k) && !!last && ms > last[1] && ms - last[1] < 10 * 60e3);
+}
 const onScreen = () => live || !start ? Date.now() : now();
 
 // The camera's zones as drawn for what it saw at ms: a camera that was
@@ -698,11 +704,12 @@ function zoneSetAt(ms) {
   for (const x of zoneSets) if (x.from <= ms) s = x;
   return s;
 }
-let zoneDark = false;  // whether night-only zones are drawn
+let zoneNight = "";  // the night-only zones in force, lower case, joined: those drawn
 function syncZoneSet() {
   const t = onScreen(), s = zoneSetAt(t), dark = isNight(t);
-  if (s === zoneSet && dark === zoneDark) return;
-  zoneSet = s; zones = s ? s.zones : []; zoneDark = dark;
+  const on = dark && s ? s.zones.filter(z => z.night && !isStill(z.name, t)).map(z => z.name.toLowerCase()).join("\n") : "";
+  if (s === zoneSet && on === zoneNight) return;
+  zoneSet = s; zones = s ? s.zones : []; zoneNight = on;
   if (!edit) drawZones();
 }
 function renderZoneSelect() {
@@ -729,8 +736,9 @@ function frameRect() {
 }
 
 function drawZones() {
-  // Night-only zones are drawn only over footage from the dark (always while editing).
-  const inForce = zones.filter(z => !z.night || zoneDark);
+  // Night-only zones are drawn only over footage from the dark with
+  // something moving in them (always while editing).
+  const inForce = zones.filter(z => !z.night || zoneNight.split("\n").includes(z.name.toLowerCase()));
   const list = edit ? edit.zones : showZones ? inForce : inForce.filter(z => focusZone && z.name.toLowerCase() === focusZone.toLowerCase());
   zl.replaceChildren();
   zl.classList.toggle("editing", !!edit);

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log"
+	"maps"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -73,14 +74,15 @@ func gridString(cells []bool) string {
 }
 
 // syncArea brings the camera's motion area into line with the camera's
-// current ignore zones (night-only ones if dark is set), and reports what
-// it did ("" for nothing).
-func syncArea(ctx context.Context, cam *reolink.Client, store tsv.Store, name string, dark bool) (string, error) {
-	zs, err := zone.Load(store, name)
+// current ignore zones (night-only ones if dark is set, less those with
+// nothing moving in them, by lower-case name), and reports what it did (""
+// for nothing).
+func syncArea(ctx context.Context, cam *reolink.Client, store tsv.Store, name string, dark bool, still map[string]bool) (string, error) {
+	all, err := zone.Load(store, name)
 	if err != nil {
 		return "", err
 	}
-	zs = zone.Active(zs, dark)
+	zs := zone.Active(all, func(z zone.Zone) bool { return dark && !still[strings.ToLower(z.Name)] })
 	cur, err := cam.MotionArea(ctx)
 	if err != nil {
 		return "", err
@@ -119,7 +121,17 @@ func syncArea(ctx context.Context, cam *reolink.Client, store tsv.Store, name st
 			did += ", no ignore zones"
 		}
 		if dark {
-			did += " (night vision)"
+			did += " (night vision"
+			var quiet []string
+			for _, z := range all {
+				if z.Night && still[strings.ToLower(z.Name)] {
+					quiet = append(quiet, z.Name)
+				}
+			}
+			if len(quiet) > 0 {
+				did += "; nothing moving in " + strings.Join(quiet, ", ")
+			}
+			did += ")"
 		}
 	}
 	next := areaState{Cols: cur.Cols, Rows: cur.Rows, Base: gridString(base), Wrote: want.String()}
@@ -138,13 +150,15 @@ func syncArea(ctx context.Context, cam *reolink.Client, store tsv.Store, name st
 
 // motionAreaLoop keeps the camera's motion area in line with the ignore
 // zones: when the zone file changes, when night vision comes on or goes
-// off (night-only zones), and every areaCheck anyway.
+// off or something starts or stops moving in a night-only zone, and every
+// areaCheck anyway.
 func motionAreaLoop(ctx context.Context, cam *reolink.Client, store tsv.Store, name string) {
 	path := zone.Path(store, name)
 	var seen time.Time // the zone file's mtime last synced
 	var checked time.Time
 	lastErr := ""
 	wasDark := false
+	var wasStill map[string]bool // night-only zones with nothing moving in them
 	t := time.NewTicker(areaPoll)
 	defer t.Stop()
 	for {
@@ -154,14 +168,24 @@ func motionAreaLoop(ctx context.Context, cam *reolink.Client, store tsv.Store, n
 		}
 		// Night-only zones follow the night log, once it is up to date
 		// (while it is still being read back over old footage, its end
-		// says nothing about now): until then the last state stands.
-		dark := wasDark
+		// says nothing about now): until then the last state stands. A
+		// zone stands down only on the log's word that nothing moves in it.
+		dark, still := wasDark, wasStill
 		if l, err := nightlog.Load(store, name); err == nil && time.Since(time.UnixMilli(l.Checked)) < 5*time.Minute {
-			dark = l.At(time.Now().UnixNano())
+			now := time.Now().UnixNano()
+			dark = l.At(now)
+			still = map[string]bool{}
+			if time.Since(time.UnixMilli(l.Watched)) < 5*time.Minute {
+				for zn := range l.Zones {
+					if l.Still(zn, now) {
+						still[zn] = true
+					}
+				}
+			}
 		}
-		if !mod.Equal(seen) || dark != wasDark || time.Since(checked) >= areaCheck {
+		if !mod.Equal(seen) || dark != wasDark || !maps.Equal(still, wasStill) || time.Since(checked) >= areaCheck {
 			c, cancel := context.WithTimeout(ctx, 30*time.Second)
-			did, err := syncArea(c, cam, store, name, dark)
+			did, err := syncArea(c, cam, store, name, dark, still)
 			cancel()
 			switch {
 			case err != nil && ctx.Err() == nil:
@@ -175,7 +199,7 @@ func motionAreaLoop(ctx context.Context, cam *reolink.Client, store tsv.Store, n
 				} else if lastErr != "" {
 					log.Print("motion area: in line with the ignore zones again")
 				}
-				seen, checked, lastErr, wasDark = mod, time.Now(), "", dark
+				seen, checked, lastErr, wasDark, wasStill = mod, time.Now(), "", dark, still
 			}
 		}
 		select {

@@ -64,7 +64,8 @@ const (
 type Filter func(camera string, crop Record, path []zone.Sample) Verdict
 
 // ZonesAt gives the zones in force on a camera at ts (Unix ns): those drawn
-// for its view then, less night-only ones by day (see zone.History.ActiveAt).
+// for its view then, less night-only ones by day or with nothing moving in
+// them (see zone.History.ActiveAt and package night).
 type ZonesAt func(camera string, ts int64) []zone.Zone
 
 // ZoneFilter keeps crops of objects whose path meets rule in the zone
@@ -334,6 +335,6 @@ func StoreZones(s tsv.Store, cameras []string) (ZonesAt, error) {
 		hs[cam], ns[cam] = h, n
 	}
 	return func(cam string, ts int64) []zone.Zone {
-		return hs[cam].ActiveAt(ts, ns[cam].At)
+		return hs[cam].ActiveAt(ts, func(z zone.Zone, ts int64) bool { return ns[cam].Applies(z.Name, ts) })
 	}, nil
 }

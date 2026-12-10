@@ -92,7 +92,7 @@ See `format.go` for exact offsets.
 | `cmd/tsvdetect` | offline detector: decodes stored motion events (ffmpeg, VAAPI), runs YOLOX-s via ONNX Runtime, annotates people, vehicles and animals, and embeds crops of them for search |
 | `tsv/search` | the search sidecars (`<HH>.vec` beside each hour file: vector + JPEG crop per record, append-only, CRC'd) and ranking (pure Go) |
 | `tsv/clip` | MobileCLIP-S2 image and text models via ONNX Runtime, CLIP's BPE tokenizer, crop preparation |
-| `tsv/night` | when a camera was in night vision, read from its footage (`<root>/<camera>/night.json`), for night-only zones |
+| `tsv/night` | when a camera was in night vision, and whether anything moved in its night-only zones, read from its footage (`<root>/<camera>/night.json`) |
 | `tsv/zone` | named areas of a camera's picture (`<root>/<camera>/zones.json`), with a set for each view the camera has had; polygon tests (pure Go) |
 
 The format and recorder use no cgo and no third-party modules. `tsvdetect`
@@ -297,7 +297,27 @@ area masks it when night vision comes on and gives it back when it goes
 off. The page draws night-only zones only over footage from the dark, and
 the timelines show night vision as a band along the top
 (`"night"` in `/api/day`). On cam1 night vision came on at 16:11–16:16
-and went off at 07:36 in early December. Marking
+and went off at 07:36 in early December.
+
+A night-only zone also stands down once nothing moves in it: the lights
+go off at bedtime, and from then on the zone is as if it were not there,
+so the camera reports motion there again and what is seen there is no
+longer left out. At night tsvd samples the footage a minute at a time
+for it: the keyframes of the last 6 s at 160×120, and how much the
+zone's pixels change from one keyframe to the next (mean absolute
+difference, grey levels). On cam1 lights that fade and twinkle are never
+under 6 and their reflection on the road never under 1.3, while with
+them off both sit at 0.3–0.5; 1 and above counts as moving. A zone
+starts each night in force and changes only after 3 samples in a row
+agree, so a car going by or a minute in which the lights happen to hold
+still changes nothing; the change is dated from the first of the three.
+(So the camera's motion area gives the zone back about 3 minutes after
+the lights go off, and masks it again about 3 minutes after they come
+back on.) It is kept in `night.json` beside the night spans (`"zones"`),
+read back over the nights kept the first time (about a quarter of a
+second a sample, an hour or so for 12 days, a little each minute), and
+`/api/day` gives it as `"still"` (by lower-case zone name) and
+`"stillNow"`; the page does not draw a zone that stood down. Marking
 the road an ignore zone would also stop the camera reporting motion
 there; the detector still sees what moves on it. On cam1 with the road
 marked, about half the vehicle events (124 of 241 over 5–8 Dec) and a tenth

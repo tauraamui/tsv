@@ -292,6 +292,21 @@ func TestZones(t *testing.T) {
 		t.Errorf("night: ignored person still searched: %+v", ri.Results)
 	}
 
+	// The lights went off: nothing moving in the zone, so it stands down.
+	dark.Watched = dark.Checked
+	dark.Zones = map[string]night.ZoneLog{"pavement": {Still: [][2]int64{{b/1e6 - 30e3, b/1e6 + 30e3}}}}
+	if err := night.Save(store, "cam1", dark); err != nil {
+		t.Fatal(err)
+	}
+	if ignoredB() {
+		t.Error("ignored by a night-only zone with nothing moving in it")
+	}
+	var ds struct{ Still map[string][][2]int64 }
+	json.Unmarshal(get(t, h, fmt.Sprintf("/api/day?cam=cam1&from=%d&to=%d", msT(t0), msT(t0.Add(time.Hour)))).Body.Bytes(), &ds)
+	if sp := ds.Still["pavement"]; len(sp) != 1 || sp[0][0] != b/1e6-30e3 {
+		t.Errorf("day's still spans: %v", ds.Still)
+	}
+
 	if b, _ := os.ReadFile(logPath); !strings.Contains(string(b), `"action":"zones from"`) || !strings.Contains(string(b), fmt.Sprintf(`"set":%d`, moved)) {
 		t.Errorf("audit log: %s", b)
 	}

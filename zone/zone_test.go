@@ -121,11 +121,14 @@ func TestLookup(t *testing.T) {
 func TestNightOnly(t *testing.T) {
 	lights := Zone{Name: "lights", Poly: []Point{{0.7, 0}, {0.9, 0}, {0.9, 0.2}, {0.7, 0.2}}, Ignore: true, Night: true}
 	zs := []Zone{drive, lights}
-	if got := Active(zs, true); len(got) != 2 {
+	if got := Active(zs, func(Zone) bool { return true }); len(got) != 2 {
 		t.Errorf("at night: %v", got)
 	}
-	if got := Active(zs, false); len(got) != 1 || got[0].Name != "Drive" {
+	if got := Active(zs, func(Zone) bool { return false }); len(got) != 1 || got[0].Name != "Drive" {
 		t.Errorf("by day: %v", got)
+	}
+	if got := Active(zs, nil); len(got) != 1 || got[0].Name != "Drive" {
+		t.Errorf("no log: %v", got)
 	}
 	notIgnore := lights
 	notIgnore.Ignore = false
@@ -133,7 +136,7 @@ func TestNightOnly(t *testing.T) {
 		t.Error("a night-only zone that is not an ignore zone accepted")
 	}
 	h := History{{From: 0, Zones: zs}}
-	dark := func(ts int64) bool { return ts >= 100 }
+	dark := func(z Zone, ts int64) bool { return ts >= 100 }
 	if len(h.ActiveAt(50, dark)) != 1 || len(h.ActiveAt(150, dark)) != 2 || len(h.ActiveAt(150, nil)) != 1 {
 		t.Error("ActiveAt")
 	}

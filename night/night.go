@@ -9,6 +9,10 @@
 // the colour planes over a small copy of a keyframe is never above 0.5 at
 // night and never below 6 by day.
 //
+// A night-only zone applies only while something keeps moving in it, too:
+// the lights it covers go off at bedtime, and from then on the zone is as
+// if it were not there. That is read from the footage as well (see Watch).
+//
 // The log is <root>/<camera>/night.json. tsvd writes it (see Extend), back
 // over the footage kept and then as it records; everything else reads it.
 package night
@@ -34,6 +38,10 @@ type Log struct {
 	Checked int64      `json:"checked"` // and up to here
 	Night   bool       `json:"night"`   // the state at Checked
 	Spans   [][2]int64 `json:"spans"`   // night, oldest first; while Night, the last ends at Checked
+
+	// Whether anything moves in the night-only zones, at night (see Watch).
+	Watched int64              `json:"watched,omitempty"` // looked at up to here
+	Zones   map[string]ZoneLog `json:"zones,omitempty"`   // by zone name, lower case
 }
 
 // Path is the camera's night log.

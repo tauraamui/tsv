@@ -437,7 +437,18 @@ func (s *server) day(w http.ResponseWriter, r *http.Request) {
 		nights[n-1][1] = min(time.Now().UnixMilli(), ms(to)) // still dark
 	}
 	nightNow := nl.Night && len(nights) > 0 && nights[len(nights)-1][1] >= min(time.Now().UnixMilli(), ms(to))
-	writeJSON(w, map[string]any{"coverage": cov, "events": evs, "night": nights, "nightNow": nightNow})
+	// Night-only zones with nothing moving in them, by lower-case name; a
+	// zone still so now runs on like the night.
+	still := nl.StillBetween(ms(from), ms(to))
+	stillNow := []string{}
+	for name, z := range nl.Zones {
+		if sp := still[name]; z.Quiet && len(sp) > 0 && sp[len(sp)-1][1] == nl.Watched {
+			sp[len(sp)-1][1] = min(time.Now().UnixMilli(), ms(to))
+			stillNow = append(stillNow, name)
+		}
+	}
+	sort.Strings(stillNow)
+	writeJSON(w, map[string]any{"coverage": cov, "events": evs, "night": nights, "nightNow": nightNow, "still": still, "stillNow": stillNow})
 }
 
 // LiveIdle is how long /live waits for a frame before giving up.

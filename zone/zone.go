@@ -48,21 +48,19 @@ type Zone struct {
 	// event list and of searches that do not name the zone. See Ignorable.
 	Ignore bool `json:"ignore,omitempty"`
 	// Night limits an ignore zone to when the camera is in night vision
-	// (see package night): Christmas lights in a window, or their
-	// reflection on the road, are only noise in the dark. By day the zone
-	// is as if it were not there. See Active.
+	// (see package night) and something keeps moving in it: Christmas
+	// lights in a window, or their reflection on the road, are only noise
+	// in the dark, and only while they are on. By day, and once the lights
+	// go off, the zone is as if it were not there. See Active.
 	Night bool `json:"night,omitempty"`
 }
 
-// Active is the zones in force given whether it is night: night-only
-// zones are left out by day.
-func Active(zones []Zone, night bool) []Zone {
-	if night {
-		return zones
-	}
+// Active is the zones in force: night-only zones only where on says they
+// apply (nil: never), as package night's log does.
+func Active(zones []Zone, on func(Zone) bool) []Zone {
 	var out []Zone
 	for _, z := range zones {
-		if !z.Night {
+		if !z.Night || (on != nil && on(z)) {
 			out = append(out, z)
 		}
 	}
