@@ -23,7 +23,23 @@
   button { cursor: pointer; }
   button:hover { border-color: var(--accent); }
   .spacer { flex: 1; }
-  main { display: grid; grid-template-columns: minmax(0, 1fr) 22rem; gap: 0; height: calc(100vh - 2.9rem); }
+  main { display: grid; grid-template-columns: minmax(0, 1fr) var(--side, 22rem); gap: 0; height: calc(100vh - 2.9rem); }
+  /* Wide screens: the page fills the window and never scrolls as a whole;
+     the video column and the list scroll each on their own. */
+  @media (min-width: 901px) {
+    body { display: flex; flex-direction: column; height: 100vh; height: 100dvh; overflow: hidden; }
+    header { flex: none; }
+    main { flex: 1; min-height: 0; height: auto; }
+    #storageView { flex: 1; min-height: 0; overflow: auto; }
+  }
+  aside { position: relative; }
+  .resizer { position: absolute; left: -4px; top: 0; bottom: 0; width: 8px; cursor: col-resize; z-index: 6; touch-action: none; }
+  .resizer::after { content: ""; position: absolute; left: 3px; top: 0; bottom: 0; width: 2px; background: transparent; transition: background .15s; }
+  .resizer:hover::after, .resizer:focus-visible::after, .resizer.drag::after { background: var(--accent); }
+  .resizer:focus { outline: none; }
+  body.resizing { cursor: col-resize; user-select: none; }
+  body.resizing video { pointer-events: none; }
+  @media (max-width: 900px) { .resizer { display: none; } }
   @media (max-width: 900px) { main { grid-template-columns: minmax(0, 1fr); height: auto; } }
   .left { display: flex; flex-direction: column; min-width: 0; overflow: auto; }
   .player { position: relative; background: #000; }
@@ -80,9 +96,19 @@
   #searchForm select { padding: .3rem .3rem; }
   .searching #filters, .searching .listopts, .searching #events { display: none; }
   #results { display: none; }
-  .searching #results { display: block; }
+  /* The results scroll on their own, under the search form and their header. */
+  .searching #results { display: flex; flex-direction: column; flex: 1; min-height: 0; }
+  #results .results-head { flex: none; }
   .results-head { display: flex; justify-content: space-between; align-items: center; padding: .3rem .6rem; color: var(--dim); font-size: 12px; border-bottom: 1px solid var(--line); }
   .results-head button { font-size: 12px; padding: 0 .4rem; }
+  .results-head { gap: .35rem .5rem; flex-wrap: wrap; }
+  #resultsText { flex: 1 1 100%; }
+  .rh-acts { display: flex; align-items: center; gap: .5rem; flex: none; margin-left: auto; }
+  .order { display: inline-flex; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
+  .results-head .order button { border: 0; border-radius: 0; background: transparent; color: var(--dim); padding: .1rem .45rem; }
+  .results-head .order button + button { border-left: 1px solid var(--line); }
+  .results-head .order button.on { background: var(--panel); color: var(--fg); }
+  .events .meta .rank { font-size: 11px; }
   .results-head button.astyped { border: 0; background: none; color: var(--accent); text-decoration: underline; padding: 0; }
   #results .events .thumb { aspect-ratio: 1; }
   svg.zones { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
@@ -354,6 +380,7 @@
     </div>
   </section>
   <aside>
+    <div class="resizer" id="resizer" role="separator" aria-orientation="vertical" aria-label="Resize the list" tabindex="0" title="Drag to resize the list; double-click for the default width"></div>
     <form id="searchForm" autocomplete="off" hidden>
       <input id="q" type="search" maxlength="200" placeholder="Search, e.g. person walking across my drive" aria-label="Describe what to find">
       <select id="qRange" aria-label="How far back">
@@ -369,7 +396,7 @@
       <button type="submit">Find</button>
     </form>
     <div id="results">
-      <div class="results-head"><span id="resultsText"></span><button type="button" id="closeSearch">✕ Back to the day</button></div>
+      <div class="results-head"><span id="resultsText"></span><span class="rh-acts"><span class="order" id="resultOrder" role="group" aria-label="Order results" hidden><button type="button" data-order="time" title="The best matches, newest first">Newest</button><button type="button" data-order="match" title="Best match first">Best match</button></span><button type="button" id="closeSearch">✕ Back to the day</button></span></div>
       <ul class="events" id="resultList"></ul>
     </div>
     <div class="filters" id="filters"></div>
@@ -594,7 +621,7 @@ async function runSearch(parse) {
   if ($("showHidden").checked) url += "&hidden=1";
   if ($("showIgnored").checked) url += "&ignored=1";
   document.querySelector("aside").classList.add("searching");
-  const ul = $("resultList"); ul.replaceChildren();
+  $("resultList").replaceChildren(); lastResults = []; $("resultOrder").hidden = true;
   $("resultsText").textContent = "Searching…";
   let res;
   try {
@@ -608,7 +635,7 @@ async function runSearch(parse) {
   const what = took ? `“${u.text}”${u.kind ? ` · ${KIND_TEXT[u.kind] || u.kind}` : ""}` : `“${q}”`;
   if (took && !u.zone && zq) where = ` that ${how.options[how.selectedIndex].text} ${zq}`;
   const span = sc.crops ? ` · ${sc.crops} sightings, ${longDate(sc.oldest)} ${hhmmss(sc.oldest).slice(0, 5)} – ${longDate(sc.newest)} ${hhmmss(sc.newest).slice(0, 5)}` : " · nothing indexed in that range yet";
-  $("resultsText").textContent = (res.length ? `Best matches for ${what}` : `Nothing found for ${what}`) + where + span +
+  $("resultsText").textContent = (res.length ? `${res.length} best matches for ${what}` : `Nothing found for ${what}`) + where + span +
     (sc.unchecked ? ` · ${sc.unchecked} sightings could not be checked (no path recorded)` : "");
   if (took) {
     const b = document.createElement("button");
@@ -617,17 +644,32 @@ async function runSearch(parse) {
     b.onclick = () => runSearch(false);
     $("resultsText").append(" · ", b);
   }
+  res.forEach((x, i) => { x.rank = i + 1; });
+  lastResults = res;
+  renderResults();
+}
+// Results come best match first; by default they are listed newest first
+// (the best 40 matches, in time order), or by match.
+let lastResults = [], pickedResult = null;
+let resultOrder = localStorage.getItem("tsv.resultOrder") || "time";
+function renderResults() {
+  const ul = $("resultList"); ul.replaceChildren();
+  for (const b of document.querySelectorAll("#resultOrder button")) b.classList.toggle("on", b.dataset.order === resultOrder);
+  $("resultOrder").hidden = lastResults.length < 2;
+  const res = resultOrder === "time" ? [...lastResults].sort((a, b) => b.t - a.t) : lastResults;
   for (const x of res) {
     const e = x.event;
     const li = document.createElement("li");
     if (e && e.hidden) li.className = "gone";
+    if (x === pickedResult) li.classList.add("current");
     li.innerHTML = `<span class="thumb"><img loading="lazy" alt="" src="${esc(x.crop)}" onerror="this.remove()"><span class="dot" style="background:${kindColor(x.kind)}"></span></span>
       <span class="what"><span>${kindName(x.kind)}${e && e.hidden ? '<span class="badge">hidden</span>' : ""}</span>
         <span class="when">${longDate(x.t)} ${hhmmss(x.t)}</span>
         ${e && e.note ? `<span class="note">${esc(e.note)}</span>` : ""}</span>
-      <span class="meta">${e ? `<span>${dur(e.end - e.start)}</span>` : ""}${cams().length > 1 ? `<span>${esc(x.cam)}</span>` : ""}</span>`;
+      <span class="meta">${e ? `<span>${dur(e.end - e.start)}</span>` : ""}${cams().length > 1 ? `<span>${esc(x.cam)}</span>` : ""}<span class="rank" title="How well it matches the description: 1 is the best">match #${x.rank}</span></span>`;
     li.onclick = () => {
       for (const o of ul.children) o.classList.toggle("current", o === li);
+      pickedResult = x;
       if (cam() !== x.cam) $("cam").value = x.cam;
       selected = e ? e.id : "";
       focusPath = { cam: x.cam, kind: x.kind, t: x.t };
@@ -636,6 +678,12 @@ async function runSearch(parse) {
     ul.append(li);
   }
 }
+$("resultOrder").onclick = ev => {
+  const b = ev.target.closest("button[data-order]");
+  if (!b || b.dataset.order === resultOrder) return;
+  resultOrder = b.dataset.order; localStorage.setItem("tsv.resultOrder", resultOrder);
+  renderResults();
+};
 $("closeSearch").onclick = () => { document.querySelector("aside").classList.remove("searching"); $("q").value = ""; focusZone = ""; focusPath = null; drawZones(); drawPaths(); };
 const cams = () => [...$("cam").options].map(o => o.value);
 
@@ -1660,6 +1708,52 @@ $("stCams").addEventListener("click", async e => {
   await loadDay(t);
   play(t);
 });
+
+// The list beside the video: drag its edge (or focus it and use ←/→) to
+// resize it; double-click puts it back. Remembered.
+const SIDE_DEFAULT = 352, SIDE_MIN = 260;
+const sideMax = () => Math.max(SIDE_MIN, Math.round(innerWidth * .6));
+function setSide(px, save) {
+  px = Math.round(Math.min(sideMax(), Math.max(SIDE_MIN, px)));
+  document.querySelector("main").style.setProperty("--side", px + "px");
+  $("resizer").setAttribute("aria-valuenow", px);
+  $("resizer").setAttribute("aria-valuemin", SIDE_MIN);
+  $("resizer").setAttribute("aria-valuemax", sideMax());
+  if (save) localStorage.setItem("tsv.side", px);
+}
+setSide(Number(localStorage.getItem("tsv.side")) || SIDE_DEFAULT);
+{
+  const rz = $("resizer");
+  let drag = null;
+  rz.addEventListener("pointerdown", e => {
+    if (e.button !== 0) return;
+    rz.setPointerCapture(e.pointerId);
+    drag = { x: e.clientX, w: document.querySelector("aside").getBoundingClientRect().width };
+    rz.classList.add("drag"); document.body.classList.add("resizing");
+    e.preventDefault();
+  });
+  rz.addEventListener("pointermove", e => { if (drag) setSide(drag.w + drag.x - e.clientX); });
+  const end = () => {
+    if (!drag) return;
+    drag = null; rz.classList.remove("drag"); document.body.classList.remove("resizing");
+    setSide(document.querySelector("aside").getBoundingClientRect().width, true);
+  };
+  rz.addEventListener("pointerup", end);
+  rz.addEventListener("pointercancel", end);
+  rz.addEventListener("dblclick", () => setSide(SIDE_DEFAULT, true));
+  rz.addEventListener("keydown", e => {
+    const step = e.shiftKey ? 80 : 20, w = document.querySelector("aside").getBoundingClientRect().width;
+    if (e.key === "ArrowLeft") setSide(w + step, true);
+    else if (e.key === "ArrowRight") setSide(w - step, true);
+    else if (e.key === "Home") setSide(SIDE_DEFAULT, true);
+    else return;
+    e.preventDefault(); e.stopPropagation();
+  });
+  addEventListener("resize", () => setSide(document.querySelector("aside").getBoundingClientRect().width));
+  // The timelines are drawn to their width: redraw when the column changes.
+  let raf = 0;
+  new ResizeObserver(() => { cancelAnimationFrame(raf); raf = requestAnimationFrame(renderTimelines); }).observe(document.querySelector(".left"));
+}
 
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
 

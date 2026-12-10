@@ -165,7 +165,10 @@ playhead; the hour strip zooms to the clip while it is open, and the
 picture shows the frame where it cuts. Preview plays just the clip; a
 download is at most an hour. Keys: Space play/pause, ←/→ 10 s (Shift:
 1 min), `[` `]` previous/next event, C clip (I/O: start/end at the
-playhead), M bookmark, Esc closes a panel.
+playhead), M bookmark, Esc closes a panel. On a wide screen the page fits
+the window: the event list and search results scroll on their own, and
+dragging the list's left edge (or ←/→ on it) resizes it; double-click
+puts it back.
 
 **Storage** (beside Footage in the header, or `#storage`) shows the store's
 disk: what each camera keeps, what else is on it, what is free and the
@@ -383,7 +386,9 @@ newest first, so a backlog never delays new events. It reaches back as
 far as `-since`: run `tsvdetect -since 288h` once (with the service
 stopped) to give all 12 days paths, or let the service do the last 24 h.
 The web page shows a search box when `tsvctl serve` finds the model; the
-text model (about 250 MB) loads on the first search.
+text model (about 250 MB) loads on the first search. It lists the 40 best
+matches newest first, each with its rank ("match #3"); **Best match**
+lists them in rank order instead (the choice is remembered).
 
 ## Not done yet
 
