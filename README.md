@@ -317,7 +317,8 @@ back on.) It is kept in `night.json` beside the night spans (`"zones"`),
 read back over the nights kept the first time (about a quarter of a
 second a sample, an hour or so for 12 days, a little each minute), and
 `/api/day` gives it as `"still"` (by lower-case zone name) and
-`"stillNow"`; the page does not draw a zone that stood down. Marking
+`"stillNow"`; the page draws a zone that stood down faded, labelled
+"(ignoring off: nothing moving)". Marking
 the road an ignore zone would also stop the camera reporting motion
 there; the detector still sees what moves on it. On cam1 with the road
 marked, about half the vehicle events (124 of 241 over 5–8 Dec) and a tenth

@@ -704,10 +704,12 @@ function zoneSetAt(ms) {
   for (const x of zoneSets) if (x.from <= ms) s = x;
   return s;
 }
-let zoneNight = "";  // the night-only zones in force, lower case, joined: those drawn
+// The night-only zones drawn, lower case, joined: "on:" those in force,
+// "off:" those that stood down with nothing moving in them (drawn faded).
+let zoneNight = "";
 function syncZoneSet() {
   const t = onScreen(), s = zoneSetAt(t), dark = isNight(t);
-  const on = dark && s ? s.zones.filter(z => z.night && !isStill(z.name, t)).map(z => z.name.toLowerCase()).join("\n") : "";
+  const on = dark && s ? s.zones.filter(z => z.night).map(z => (isStill(z.name, t) ? "off:" : "on:") + z.name.toLowerCase()).join("\n") : "";
   if (s === zoneSet && on === zoneNight) return;
   zoneSet = s; zones = s ? s.zones : []; zoneNight = on;
   if (!edit) drawZones();
@@ -736,9 +738,11 @@ function frameRect() {
 }
 
 function drawZones() {
-  // Night-only zones are drawn only over footage from the dark with
-  // something moving in them (always while editing).
-  const inForce = zones.filter(z => !z.night || zoneNight.split("\n").includes(z.name.toLowerCase()));
+  // Night-only zones are drawn only over footage from the dark (always
+  // while editing), faded where they stood down with nothing moving in them.
+  const night = zoneNight.split("\n");
+  const off = z => !edit && z.night && night.includes("off:" + z.name.toLowerCase());
+  const inForce = zones.filter(z => !z.night || off(z) || night.includes("on:" + z.name.toLowerCase()));
   const list = edit ? edit.zones : showZones ? inForce : inForce.filter(z => focusZone && z.name.toLowerCase() === focusZone.toLowerCase());
   zl.replaceChildren();
   zl.classList.toggle("editing", !!edit);
@@ -752,12 +756,16 @@ function drawZones() {
     zl.append(e); return e;
   };
   list.forEach((z, i) => {
-    const pts = z.poly.map(px), col = zoneColor(z, i), sel = edit && edit.sel === i;
-    const poly = el("polygon", { points: pts.map(p => p.join(",")).join(" "), fill: col, "fill-opacity": sel ? .3 : z.ignore ? .07 : .15,
-      stroke: col, "stroke-width": sel ? 3 : 2, "stroke-linejoin": "round", "data-z": i });
+    const pts = z.poly.map(px), col = zoneColor(z, i), sel = edit && edit.sel === i, faded = off(z);
+    const poly = el("polygon", { points: pts.map(p => p.join(",")).join(" "), fill: col, "fill-opacity": sel ? .3 : faded ? 0 : z.ignore ? .07 : .15,
+      stroke: col, "stroke-opacity": faded ? .35 : 1, "stroke-width": sel ? 3 : 2, "stroke-linejoin": "round", "data-z": i });
     if (z.ignore) poly.setAttribute("stroke-dasharray", "7 5");
     const top = pts.reduce((a, p) => p[1] < a[1] || (p[1] === a[1] && p[0] < a[0]) ? p : a);
-    el("text", { x: top[0] + 4, y: Math.max(top[1] - 6, 14), fill: col, class: "lbl" }).textContent = z.name + (z.ignore ? z.night ? " (ignored at night)" : " (ignored)" : "");
+    const lbl = el("text", { x: top[0] + 4, y: Math.max(top[1] - 6, 14), fill: col, class: "lbl", opacity: faded ? .5 : 1 });
+    lbl.textContent = z.name + (faded ? " (ignoring off: nothing moving)" : z.ignore ? z.night ? " (ignored at night)" : " (ignored)" : "");
+    // Kept inside the picture: a zone at its right edge has its label pulled left.
+    const over = top[0] + 4 + lbl.getComputedTextLength() - (f.x + f.w - 4);
+    if (over > 0) lbl.setAttribute("x", Math.max(f.x + 4, top[0] + 4 - over));
   });
   const z = edit && list[edit.sel];
   if (!z) return;
