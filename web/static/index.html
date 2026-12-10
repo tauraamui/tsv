@@ -24,14 +24,13 @@
   button:hover { border-color: var(--accent); }
   .spacer { flex: 1; }
   main { display: grid; grid-template-columns: minmax(0, 1fr) 22rem; gap: 0; height: calc(100vh - 2.9rem); }
-  @media (max-width: 900px) { main { grid-template-columns: 1fr; height: auto; } }
+  @media (max-width: 900px) { main { grid-template-columns: minmax(0, 1fr); height: auto; } }
   .left { display: flex; flex-direction: column; min-width: 0; overflow: auto; }
   .player { position: relative; background: #000; }
   video { display: block; width: 100%; max-height: 62vh; background: #000; }
   #live.on { border-color: #ff6b6b; color: #ff6b6b; }
   .clock.live::before { content: "● LIVE "; color: #ff6b6b; }
   .clock { position: absolute; top: .5rem; left: .5rem; padding: .1rem .45rem; border-radius: 4px; background: rgba(0,0,0,.6); font-variant-numeric: tabular-nums; }
-  .nav { display: flex; flex-wrap: wrap; gap: .35rem; padding: .5rem .6rem; justify-content: center; }
   .status { color: var(--dim); padding: 0 .6rem; min-height: 1.4em; }
   .timeline { padding: .2rem .6rem .6rem; }
   .tl-label { color: var(--dim); font-size: 12px; margin: .3rem 0 .15rem; display: flex; justify-content: space-between; }
@@ -73,9 +72,6 @@
   .listopts input { padding: 0; }
   .listopts .opts { display: flex; gap: .8rem; }
   .listopts label[hidden] { display: none; }
-  #markForm { display: none; gap: .35rem; padding: 0 .6rem .5rem; justify-content: center; }
-  #markForm.open { display: flex; }
-  #markNote { flex: 1; max-width: 26rem; }
   .toast { position: fixed; left: 50%; bottom: 1rem; transform: translateX(-50%); background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: .45rem .8rem; display: none; gap: .7rem; align-items: center; box-shadow: 0 4px 16px rgba(0,0,0,.5); z-index: 10; }
   .toast.show { display: flex; }
   #searchForm { display: flex; gap: .3rem; padding: .5rem .6rem; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
@@ -98,14 +94,105 @@
   #pathLayer polyline { fill: none; stroke-linecap: round; stroke-linejoin: round; }
   #pathLayer .ahead { stroke-dasharray: 2 5; }
   #pathLayer .at { stroke: #fff; stroke-width: 1.5; }
-  #zonesBtn.on, #pathsBtn.on, #zoneEditBtn.on { border-color: var(--accent); color: var(--accent); }
-  #zoneEdit { display: none; flex-wrap: wrap; gap: .35rem; padding: 0 .6rem .5rem; justify-content: center; align-items: center; }
-  #zoneEdit.open { display: flex; }
-  #zoneName { width: 9rem; }
-  #zoneColor { width: 2.4rem; padding: .1rem; height: 2rem; }
-  #zoneIgnoreL { display: flex; gap: .3rem; align-items: center; color: var(--dim); font-size: 13px; cursor: pointer; }
-  #zoneHint, #zoneSetInfo { flex-basis: 100%; text-align: center; color: var(--dim); font-size: 12px; }
   #qZone[hidden], #qHow[hidden] { display: none; }
+  /* Buttons */
+  :root { --cut: #ff5252; --raise: #212227; }
+  button:focus-visible, a.btn:focus-visible, input:focus-visible, select:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+  button:disabled { opacity: .45; cursor: default; }
+  button:disabled:hover { border-color: var(--line); }
+  a.btn { display: inline-flex; align-items: center; gap: .4rem; text-decoration: none; color: inherit; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: .3rem .7rem; cursor: pointer; }
+  .primary, a.btn.primary { background: var(--accent); border-color: var(--accent); color: #061521; font-weight: 600; }
+  .primary:hover, a.btn.primary:hover { filter: brightness(1.1); }
+  .danger { color: #ff8787; }
+  .danger:hover { border-color: #ff8787; }
+  button.link { background: none; border: 0; padding: .1rem 0; color: var(--accent); font-size: 12px; text-align: left; }
+  button.link:hover { text-decoration: underline; }
+  button svg, a.btn svg { width: 18px; height: 18px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+  svg .f { fill: currentColor; stroke: none; }
+  .dim { color: var(--dim); }
+  /* The control bar under the video: seeking, then the tools. */
+  /* The player controls sit in the middle under the picture, the tools to
+     their right: as icons only where their labels would push the controls
+     off centre, on a row of their own where even that does not fit. */
+  .transport { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-items: center; gap: .5rem .8rem; padding: .55rem .6rem; border-bottom: 1px solid var(--line); background: linear-gradient(#141518, var(--bg)); container-type: inline-size; }
+  .seekbar { grid-column: 2; }
+  .tools { grid-column: 3; justify-self: end; }
+  @container (max-width: 1320px) { .tool span { display: none; } .tool { padding: .38rem .5rem; } }
+  @container (max-width: 980px) { .seekbar, .tools { grid-column: 1 / -1; justify-self: center; } }
+  @container (max-width: 980px) and (min-width: 480px) { .tool span { display: inline; } .tool { padding: .38rem .65rem; } }
+  .seekbar, .tools { display: flex; align-items: center; gap: .35rem; }
+  .seg { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; background: var(--panel); }
+  .seg button { border: 0; border-radius: 0; background: none; padding: .38rem .6rem; font-size: 13px; font-variant-numeric: tabular-nums; color: var(--fg); min-width: 3.1rem; }
+  .seg button + button { border-left: 1px solid var(--line); }
+  .seg button:hover { background: var(--raise); color: var(--accent); }
+  .ib { display: inline-grid; place-items: center; width: 2.2rem; height: 2.2rem; padding: 0; border-radius: 8px; }
+  .ib.play { width: 2.7rem; height: 2.7rem; border-radius: 50%; background: var(--fg); color: var(--bg); border-color: var(--fg); }
+  .ib.play:hover { background: #fff; }
+  .ib.play svg { width: 20px; height: 20px; }
+  .ib.play .i-pause, .ib.play.playing .i-play { display: none; }
+  .ib.play.playing .i-pause { display: block; }
+  .tool { display: inline-flex; align-items: center; gap: .4rem; padding: .38rem .65rem; border-radius: 8px; font-size: 13px; }
+  .tool[hidden] { display: none; }
+  .tool.on { color: var(--accent); border-color: rgba(108,196,255,.55); background: rgba(108,196,255,.1); }
+  #clip.on { color: var(--cut); border-color: rgba(255,82,82,.6); background: rgba(255,82,82,.1); }
+  .tools .sep { width: 1px; align-self: stretch; background: var(--line); margin: .2rem .15rem; }
+  @media (max-width: 640px) {
+    .transport { padding: .5rem .4rem; }
+    .seekbar { gap: .25rem; }
+    .seg button { min-width: 0; padding: .4rem .32rem; font-size: 12px; }
+    .ib { width: 1.9rem; }
+    .ib.play { width: 2.4rem; height: 2.4rem; }
+    .panel { margin: .5rem .4rem 0; padding: .6rem .6rem .7rem; }
+    .clip-acts { margin-left: 0; width: 100%; }
+    .clip-acts > * { flex: 1; justify-content: center; }
+  }
+  /* Panels under the control bar: one open at a time. */
+  .panel { display: none; flex-direction: column; gap: .55rem; margin: .6rem .6rem 0; padding: .65rem .8rem .75rem; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 6px 20px rgba(0,0,0,.25); }
+  .panel.open { display: flex; }
+  .panel .ph { display: flex; align-items: baseline; gap: .6rem; }
+  .panel .ph strong { font-size: 14px; }
+  .panel .ph .dim { font-size: 12px; }
+  .panel .x { border: 0; background: none; color: var(--dim); padding: 0 .2rem; font-size: 14px; }
+  .panel .x:hover { color: var(--fg); }
+  .panel .hint { color: var(--dim); font-size: 12px; }
+  .panel .hint:empty { display: none; }
+  #clipPanel { border-color: rgba(255,82,82,.45); }
+  .clip-row { display: flex; flex-wrap: wrap; gap: .8rem 1.6rem; align-items: flex-end; }
+  .edge { display: flex; flex-direction: column; gap: .25rem; }
+  .edge .lab { font-size: 12px; color: var(--dim); display: flex; align-items: center; gap: .35rem; }
+  .edge .tick { width: 3px; height: 12px; border-radius: 1px; background: var(--cut); }
+  .tc { display: inline-flex; align-items: stretch; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; background: var(--bg); }
+  .tc output { padding: .3rem .6rem; font: 600 16px/1.3 ui-monospace, SFMono-Regular, Menlo, monospace; letter-spacing: .02em; min-width: 6.2rem; text-align: center; }
+  .tc button { border: 0; border-radius: 0; background: var(--panel); color: var(--dim); font-size: 12px; padding: 0 .5rem; }
+  .tc button:hover { color: var(--fg); background: var(--raise); }
+  .clip-acts { display: flex; gap: .45rem; margin-left: auto; }
+  .clip-acts button, .clip-acts a { display: inline-flex; align-items: center; gap: .4rem; padding: .42rem .8rem; }
+  #clipLen { font-variant-numeric: tabular-nums; }
+  .mark-row { display: flex; gap: .45rem; flex-wrap: wrap; }
+  #markNote { flex: 1 1 14rem; background: var(--bg); }
+  .zlist { display: flex; flex-wrap: wrap; gap: .35rem; }
+  .zchip { display: inline-flex; align-items: center; gap: .4rem; padding: .25rem .65rem; border-radius: 999px; font-size: 13px; background: var(--bg); }
+  .zchip.sel { border-color: var(--accent); background: rgba(108,196,255,.12); }
+  .zchip .tag { font-size: 11px; color: var(--dim); }
+  .zchip.add { color: var(--accent); border-style: dashed; }
+  .zprops { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem 1rem; padding: .55rem .6rem; border-radius: 8px; background: var(--bg); border: 1px solid var(--line); }
+  .zprops[hidden] { display: none; }
+  .field { display: flex; align-items: center; gap: .4rem; font-size: 12px; color: var(--dim); }
+  #zoneName { width: 11rem; color: var(--fg); }
+  #zoneColor { width: 2.3rem; height: 1.9rem; padding: .1rem; }
+  .switch { display: inline-flex; align-items: center; gap: .45rem; font-size: 13px; cursor: pointer; user-select: none; position: relative; }
+  .switch input { position: absolute; opacity: 0; pointer-events: none; }
+  .switch i { width: 2rem; height: 1.15rem; border-radius: 999px; background: var(--line); position: relative; transition: background .15s; flex: none; }
+  .switch i::after { content: ""; position: absolute; top: .15rem; left: .15rem; width: .85rem; height: .85rem; border-radius: 50%; background: var(--fg); transition: transform .15s; }
+  .switch input:checked + i { background: var(--accent); }
+  .switch input:checked + i::after { transform: translateX(.85rem); background: #061521; }
+  .switch input:focus-visible + i { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .switch:has(input:disabled) { opacity: .4; cursor: default; }
+  .check { display: inline-flex; align-items: center; gap: .35rem; font-size: 12px; color: var(--dim); cursor: pointer; }
+  .check[hidden] { display: none; }
+  svg.tl .grip { cursor: ew-resize; }
+  body.dragging, body.dragging * { cursor: ew-resize !important; user-select: none; }
+  .pf { display: flex; flex-wrap: wrap; align-items: center; gap: .45rem .7rem; border-top: 1px solid var(--line); padding-top: .55rem; }
   .badge { font-size: 11px; color: var(--dim); border: 1px solid var(--line); border-radius: 4px; padding: 0 .25rem; margin-left: .3rem; }
 </style>
 </head>
@@ -130,41 +217,68 @@
       <svg class="zones" id="zoneLayer" aria-label="Zones" preserveAspectRatio="none"></svg>
       <div class="clock" id="clock"></div>
     </div>
-    <div class="nav">
-      <button id="prevEv" title="Previous event">⏮ event</button>
-      <button data-jump="-600">−10 min</button>
-      <button data-jump="-60">−1 min</button>
-      <button data-jump="-10">−10 s</button>
-      <button data-jump="10">+10 s</button>
-      <button data-jump="60">+1 min</button>
-      <button data-jump="600">+10 min</button>
-      <button id="nextEv" title="Next event">event ⏭</button>
-      <button id="clip" title="Download the minute around the playhead as MP4">⤓ Clip</button>
-      <button id="mark" title="Bookmark this moment" hidden>★ Mark</button>
-      <button id="zonesBtn" title="Show this camera's zones on the picture" hidden>▱ Zones</button>
-      <button id="pathsBtn" title="Draw how each detected object moved, as it plays">〰 Paths</button>
-      <button id="zoneEditBtn" title="Draw and change this camera's zones" hidden>✎ Edit zones</button>
+    <div class="transport">
+      <div class="seekbar" role="group" aria-label="Seek">
+        <button class="ib" id="prevEv" title="Previous event  [" aria-label="Previous event"><svg viewBox="0 0 24 24"><path d="M18 19 8 12l10-7v14Z" class="f"/><path d="M5 5v14"/></svg></button>
+        <span class="seg"><button data-jump="-600" title="Back 10 minutes">−10m</button><button data-jump="-60" title="Back 1 minute  Shift+←">−1m</button><button data-jump="-10" title="Back 10 seconds  ←">−10s</button></span>
+        <button class="ib play" id="playBtn" title="Play or pause  Space" aria-label="Play or pause"><svg viewBox="0 0 24 24" class="i-play"><path d="M7 4.5v15l12.5-7.5L7 4.5Z" class="f"/></svg><svg viewBox="0 0 24 24" class="i-pause"><path d="M7 5h3.5v14H7zM13.5 5H17v14h-3.5z" class="f"/></svg></button>
+        <span class="seg"><button data-jump="10" title="On 10 seconds  →">+10s</button><button data-jump="60" title="On 1 minute  Shift+→">+1m</button><button data-jump="600" title="On 10 minutes">+10m</button></span>
+        <button class="ib" id="nextEv" title="Next event  ]" aria-label="Next event"><svg viewBox="0 0 24 24"><path d="M6 5l10 7-10 7V5Z" class="f"/><path d="M19 5v14"/></svg></button>
+      </div>
+      <div class="tools" role="group" aria-label="Tools">
+        <button class="tool" id="clip" title="Choose a stretch of footage to download  C"><svg viewBox="0 0 24 24"><circle cx="6" cy="6" r="2.6"/><circle cx="6" cy="18" r="2.6"/><path d="M8.2 7.6 20 17M8.2 16.4 20 7"/></svg><span>Clip</span></button>
+        <button class="tool" id="mark" title="Bookmark this moment  M" hidden><svg viewBox="0 0 24 24"><path d="M6.5 3.5h11v17l-5.5-4-5.5 4v-17Z"/></svg><span>Mark</span></button>
+        <span class="sep"></span>
+        <button class="tool" id="zonesBtn" title="Show this camera's zones on the picture" aria-pressed="false" hidden><svg viewBox="0 0 24 24"><path d="M4 8l7-3.5 9 3.5-1.5 9.5L7 20 4 8Z" stroke-dasharray="3 2.2"/></svg><span>Zones</span></button>
+        <button class="tool" id="pathsBtn" title="Draw how each detected object moved, as it plays" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="M3.5 18c3 0 4-11 8-11s4.5 9 7 9"/><circle cx="19.5" cy="16" r="1.8" class="f"/></svg><span>Paths</span></button>
+        <button class="tool" id="zoneEditBtn" title="Draw and change this camera's zones" hidden><svg viewBox="0 0 24 24"><path d="M4 20h4.2L19.5 8.7l-4.2-4.2L4 15.8V20Z"/><path d="m13.5 6.3 4.2 4.2"/></svg><span>Edit zones</span></button>
+      </div>
     </div>
-    <div id="zoneEdit">
-      <button type="button" id="zoneNew">+ New zone</button>
-      <input id="zoneName" maxlength="40" placeholder="Name, e.g. drive" aria-label="Zone name">
-      <input id="zoneColor" type="color" aria-label="Zone colour">
-      <label id="zoneIgnoreL" title="Leave out events whose objects only move in here (traffic on a road), unless a search names the zone; the camera's own motion detection stops looking here too (Christmas lights in a window)"><input type="checkbox" id="zoneIgnore"> Ignore what stays in here</label>
-      <label id="zoneNightL" title="Only ignore it while the camera is in night vision (lights in a window) and something keeps moving in it: by day, and a few minutes after the lights go off, the zone is as if it were not there"><input type="checkbox" id="zoneNight"> Only at night</label>
-      <button type="button" id="zoneDel">Delete zone</button>
-      <span id="zoneSetInfo"></span>
-      <label id="zoneMovedL" title="Footage from before keeps the zones drawn for the old view"><input type="checkbox" id="zoneMoved"> The camera moved: these zones start at <span id="zoneMovedAt"></span></label>
-      <button type="button" id="zoneMerge" title="Drop these zones and use the ones from before for this footage too" hidden>Use the earlier zones here</button>
-      <button type="button" id="zoneSave">Save</button>
-      <button type="button" id="zoneCancel">Cancel</button>
-      <span id="zoneHint"></span>
+    <div class="panel" id="clipPanel">
+      <div class="ph"><strong>Clip</strong><span class="dim" id="clipLen"></span><span class="spacer"></span><button type="button" class="x" id="clipClose" title="Close  Esc" aria-label="Close">✕</button></div>
+      <div class="clip-row">
+        <div class="edge"><span class="lab"><i class="tick"></i>Start</span>
+          <span class="tc"><button type="button" data-nudge="from:-1000" title="1 s earlier">−1s</button><output id="clipFrom"></output><button type="button" data-nudge="from:1000" title="1 s later">+1s</button></span>
+          <button type="button" class="link" id="clipFromHere" title="Start at the playhead  I">Set to playhead</button></div>
+        <div class="edge"><span class="lab"><i class="tick"></i>End</span>
+          <span class="tc"><button type="button" data-nudge="to:-1000" title="1 s earlier">−1s</button><output id="clipTo"></output><button type="button" data-nudge="to:1000" title="1 s later">+1s</button></span>
+          <button type="button" class="link" id="clipToHere" title="End at the playhead  O">Set to playhead</button></div>
+        <div class="clip-acts">
+          <button type="button" id="clipPreview"><svg viewBox="0 0 24 24"><path d="M7 4.5v15l12.5-7.5L7 4.5Z" class="f"/></svg>Preview</button>
+          <a class="btn primary" id="clipSave" download><svg viewBox="0 0 24 24"><path d="M12 4v11m-5-5 5 5 5-5M5 20h14"/></svg>Download MP4</a>
+        </div>
+      </div>
+      <div class="hint">Drag the red handles on the timelines to move the start and end; the picture shows the frame where it cuts.</div>
     </div>
-    <form id="markForm" autocomplete="off">
-      <input id="markNote" maxlength="500" placeholder="Note (optional), e.g. parcel delivered">
-      <button type="submit">Save</button>
-      <button type="button" id="markCancel">Cancel</button>
+    <form class="panel" id="markForm" autocomplete="off">
+      <div class="ph"><strong id="markTitle">Bookmark</strong><span class="spacer"></span><button type="button" class="x" id="markClose" title="Close  Esc" aria-label="Close">✕</button></div>
+      <div class="mark-row">
+        <input id="markNote" maxlength="500" placeholder="Note (optional), e.g. parcel delivered">
+        <button type="button" id="markCancel">Cancel</button>
+        <button type="submit" class="primary">Save bookmark</button>
+      </div>
     </form>
-    <div class="status" id="status"></div>
+    <div class="panel" id="zoneEdit">
+      <div class="ph"><strong>Zones</strong><span class="dim" id="zoneSetInfo"></span><span class="spacer"></span><button type="button" class="x" id="zoneClose" title="Close without saving  Esc" aria-label="Close">✕</button></div>
+      <div class="zlist" id="zoneList"></div>
+      <div class="zprops" id="zoneProps">
+        <label class="field"><span>Name</span><input id="zoneName" maxlength="40" placeholder="e.g. drive" aria-label="Zone name"></label>
+        <label class="field"><span>Colour</span><input id="zoneColor" type="color" aria-label="Zone colour"></label>
+        <label class="switch" id="zoneIgnoreL" title="Leave out events whose objects only move in here (traffic on a road), unless a search names the zone; the camera's own motion detection stops looking here too (Christmas lights in a window)"><input type="checkbox" id="zoneIgnore"><i></i>Ignore what stays in here</label>
+        <label class="switch" id="zoneNightL" title="Only ignore it while the camera is in night vision (lights in a window) and something keeps moving in it: by day, and a few minutes after the lights go off, the zone is as if it were not there"><input type="checkbox" id="zoneNight"><i></i>Only at night</label>
+        <span class="spacer"></span>
+        <button type="button" class="danger" id="zoneDel">Delete zone</button>
+      </div>
+      <div class="hint" id="zoneHint"></div>
+      <div class="pf">
+        <label class="check" id="zoneMovedL" title="Footage from before keeps the zones drawn for the old view"><input type="checkbox" id="zoneMoved"> The camera moved: these zones start at <span id="zoneMovedAt"></span></label>
+        <button type="button" class="link" id="zoneMerge" title="Drop these zones and use the ones from before for this footage too" hidden>Use the earlier zones here</button>
+        <span class="spacer"></span>
+        <button type="button" id="zoneCancel">Cancel</button>
+        <button type="button" class="primary" id="zoneSave">Save zones</button>
+      </div>
+    </div>
+        <div class="status" id="status"></div>
     <div class="timeline">
       <div class="tl-label"><span>Day</span><span id="covText"></span></div>
       <svg class="tl" id="tlDay" aria-label="Day timeline"></svg>
@@ -251,7 +365,7 @@ async function loadDay(ms) {
   renderFilters(); renderEvents(); renderTimelines(); syncZoneSet();
 }
 
-async function play(ms) {
+async function play(ms, paused) {
   stopLive();
   loadZones();
   status.textContent = "";
@@ -261,7 +375,7 @@ async function play(ms) {
   $("when").value = localInput(ms);
   v.src = `video?cam=${encodeURIComponent(cam())}&from=${start}`;
   // Begin at the asked-for instant, not the keyframe before it.
-  v.addEventListener("loadedmetadata", () => { v.currentTime = Math.max(0, (ms - start) / 1000); v.play(); }, { once: true });
+  v.addEventListener("loadedmetadata", () => { v.currentTime = Math.max(0, (ms - start) / 1000); if (!paused) v.play(); }, { once: true });
   history.replaceState(null, "", `#${cam()}/${Math.round(ms)}`);
   if (midnight(ms) !== dayStart) await loadDay(ms);
   tick();
@@ -271,11 +385,11 @@ async function play(ms) {
 // stream. A streamed video (no length up front) is not seekable in Chrome
 // even where it has loaded: setting currentTime there snaps back to the
 // start, so ask seekable, not buffered.
-function goTo(ms) {
+function goTo(ms, paused) {
   if (live) { live.follow = false; v.playbackRate = 1; } // looking back: stop chasing the live edge
   const t = (ms - start) / 1000, sk = v.seekable;
   const loaded = start && sk.length && t >= sk.start(0) && t <= sk.end(sk.length - 1) && v.buffered.length && t <= v.buffered.end(v.buffered.length - 1);
-  if (loaded) v.currentTime = t; else play(ms);
+  if (loaded) { v.currentTime = t; if (paused) v.pause(); } else play(ms, paused);
 }
 
 function renderFilters() {
@@ -438,18 +552,30 @@ const cams = () => [...$("cam").options].map(o => o.value);
 
 // Bookmark the instant on screen (in live view: now), with an optional note.
 $("mark").onclick = () => {
-  $("markForm").dataset.t = Math.round(now() || Date.now() - 1000);
-  $("markForm").classList.add("open");
+  if ($("markForm").classList.contains("open")) { closeMark(); return; }
+  const t = Math.round(now() || Date.now() - 1000);
+  $("markForm").dataset.t = t;
+  $("markTitle").textContent = `Bookmark ${hhmmss(t)}`;
+  openPanel("markForm"); $("mark").classList.add("on");
   $("markNote").focus();
 };
-$("markCancel").onclick = () => $("markForm").classList.remove("open");
+function closeMark() { $("markForm").classList.remove("open"); $("mark").classList.remove("on"); }
+$("markCancel").onclick = $("markClose").onclick = closeMark;
+
+// The panels under the control bar (clip, bookmark, zone editor): one at a time.
+function openPanel(id) {
+  if (id !== "clipPanel" && clip) closeClip();
+  if (id !== "markForm") closeMark();
+  if (id !== "zoneEdit" && edit) closeEdit();
+  $(id).classList.add("open");
+}
 $("markForm").onsubmit = async ev => {
   ev.preventDefault();
   const t = Number($("markForm").dataset.t);
   let e;
   try { e = await post("api/bookmark", { cam: cam(), t, note: $("markNote").value }); }
   catch (err) { status.textContent = "Bookmark: " + err.message; return; }
-  $("markForm").classList.remove("open"); $("markNote").value = "";
+  closeMark(); $("markNote").value = "";
   hidden.delete("manual"); localStorage.setItem("tsv.hidden", JSON.stringify([...hidden]));
   if (midnight(t) === dayStart) await loadDay(dayStart);
   toast(`Bookmarked ${hhmmss(t)}`, () => setHidden(e, true));
@@ -463,10 +589,14 @@ $("showHidden").onchange = () => {
   loadDay(dayStart);
 };
 
-// One timeline strip: coverage, event marks, ticks and the playhead.
+// One timeline strip: coverage, event marks, ticks and the playhead; while
+// a clip is being chosen, its start and end as red handles to drag.
 function drawStrip(svg, from, to, tickEvery, label) {
-  const W = svg.clientWidth || 600, H = 44, barY = 4, barH = 22;
+  const handles = clip && svg.id === "tlHour", top = handles ? 16 : 0, W = svg.clientWidth || 600, H = 44 + top, barY = 4 + top, barH = 22;
+  svg.style.height = H + "px";
+  svg.style.touchAction = handles ? "none" : ""; // a finger drags a handle rather than scrolling
   svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
+  svg.range = [from, to];
   svg.replaceChildren();
   const x = ms => (ms - from) / (to - from) * W;
   const rect = (x0, x1, y, h, fill, title) => {
@@ -479,7 +609,7 @@ function drawStrip(svg, from, to, tickEvery, label) {
   rect(0, W, barY, barH, "#1c1d21");
   // Night vision: a band along the top.
   for (const [s, e] of data.night || []) if (e > from && s < to)
-    rect(x(Math.max(s, from)), x(Math.min(e, to)), 0, barY, "#6b74d6", `night vision ${hhmmss(s).slice(0, 5)}–${hhmmss(e).slice(0, 5)}`);
+    rect(x(Math.max(s, from)), x(Math.min(e, to)), top, 4, "#6b74d6", `night vision ${hhmmss(s).slice(0, 5)}–${hhmmss(e).slice(0, 5)}`);
   for (const [s, e] of data.coverage) if (e > from && s < to) rect(x(Math.max(s, from)), x(Math.min(e, to)), barY, barH, kindColor("cov"));
   for (const e of visible()) if (e.end > from && e.start < to)
     rect(x(Math.max(e.start, from)), x(Math.min(e.end, to)), barY + 3, barH - 6, kindColor(e.kind), `${kindName(e.kind)} ${hhmmss(e.start)} (${dur(e.end - e.start)})${e.note ? ": " + e.note : ""}`);
@@ -490,11 +620,72 @@ function drawStrip(svg, from, to, tickEvery, label) {
     tx.textContent = label(t); svg.append(tx);
   }
   const p = now();
-  if (p >= from && p <= to) rect(x(p) - 1, x(p) + 1, 0, barY + barH + 4, kindColor("accent"));
-  svg.onclick = ev => {
-    const b = svg.getBoundingClientRect();
-    goTo(from + (ev.clientX - b.left) / b.width * (to - from));
+  if (p >= from && p <= to) rect(x(p) - 1, x(p) + 1, top, barY + barH + 4 - top, kindColor("accent"));
+  if (handles) drawClip(svg, x, from, to, W, top, barY, barH);
+  else if (clip && clip.to > from && clip.from < to) // the day strip: where the clip is
+    rect(x(clip.from) - 1.5, Math.max(x(clip.to), x(clip.from) + 1.5) + 1.5, barY - 3, barH + 6, kindColor("cut"), `Clip ${hhmmss(clip.from)}–${hhmmss(clip.to)}`);
+}
+// Handles (on the detail strip): a tab above it and a line down through it, with a wider
+// invisible grip; what lies outside the clip is dimmed.
+function drawClip(svg, x, from, to, W, top, barY, barH) {
+  const el = (tag, attrs, title) => {
+    const e = document.createElementNS(SVGNS, tag);
+    for (const k in attrs) e.setAttribute(k, attrs[k]);
+    if (title) { const t = document.createElementNS(SVGNS, "title"); t.textContent = title; e.append(t); }
+    svg.append(e); return e;
   };
+  const a = Math.max(0, Math.min(W, x(clip.from))), b = Math.max(0, Math.min(W, x(clip.to)));
+  el("rect", { x: 0, y: barY, width: a, height: barH, fill: "rgba(0,0,0,.55)" });
+  el("rect", { x: b, y: barY, width: W - b, height: barH, fill: "rgba(0,0,0,.55)" });
+  if (b > a) {
+    el("rect", { x: a, y: barY, width: b - a, height: barH, fill: "rgba(255,82,82,.14)" });
+    el("rect", { x: a, y: barY - 1, width: b - a, height: 2, fill: "var(--cut)" });
+    el("rect", { x: a, y: barY + barH - 1, width: b - a, height: 2, fill: "var(--cut)" });
+  }
+  for (const edge of ["from", "to"]) {
+    const t = clip[edge];
+    if (t < from || t > to) continue;
+    const cx = x(t), tip = edge === "from" ? `Start ${hhmmss(t)}: drag to move` : `End ${hhmmss(t)}: drag to move`;
+    el("rect", { x: cx - 1.5, y: 0, width: 3, height: barY + barH + 4, fill: "var(--cut)", "pointer-events": "none" });
+    // The tab leans into the clip: a start's to the right, an end's to the left.
+    const tw = 13, tx = edge === "from" ? cx - 1.5 : cx + 1.5 - tw;
+    el("rect", { x: tx, y: 0, width: tw, height: top, rx: 2.5, fill: "var(--cut)", "pointer-events": "none" });
+    for (const gx of [4.5, 7.5]) el("rect", { x: tx + gx, y: 4, width: 1, height: top - 8, fill: "rgba(255,255,255,.75)", "pointer-events": "none" });
+    el("rect", { x: cx - 9, y: 0, width: 18, height: barY + barH + 4, fill: "transparent", class: "grip", "data-edge": edge }, tip);
+  }
+}
+// Clicking a strip seeks there; dragging a clip handle moves that end.
+function stripTime(svg, ev) {
+  const b = svg.getBoundingClientRect(), [from, to] = svg.range;
+  return from + Math.min(1, Math.max(0, (ev.clientX - b.left) / b.width)) * (to - from);
+}
+for (const svg of [$("tlDay"), $("tlHour")]) {
+  svg.addEventListener("pointerdown", ev => {
+    const edge = ev.target.dataset && ev.target.dataset.edge;
+    if (!clip || !edge) return;
+    ev.preventDefault();
+    clip.drag = { edge, svg };
+    svg.setPointerCapture(ev.pointerId);
+    document.body.classList.add("dragging");
+  });
+  svg.addEventListener("pointermove", ev => {
+    if (clip && clip.drag && clip.drag.svg === svg) setClipEdge(clip.drag.edge, stripTime(svg, ev));
+  });
+  const end = () => {
+    if (!clip || !clip.drag || clip.drag.svg !== svg) return;
+    const edge = clip.drag.edge;
+    clip.drag = null; svg.justDragged = true;
+    document.body.classList.remove("dragging");
+    if (!clipFits()) clipWindow();
+    renderTimelines();
+    goTo(clip[edge], true); // show the frame it cuts at
+  };
+  svg.addEventListener("pointerup", end);
+  svg.addEventListener("pointercancel", end);
+  svg.addEventListener("click", ev => {
+    if (svg.justDragged) { svg.justDragged = false; return; }
+    goTo(stripTime(svg, ev));
+  });
 }
 
 function renderTimelines() {
@@ -504,10 +695,14 @@ function renderTimelines() {
     const last = data.coverage.length ? data.coverage[data.coverage.length - 1][1] : dayStart + HOUR / 2;
     centre = last;
   }
-  const hFrom = Math.max(dayStart, Math.min(centre - HOUR / 2, addDays(dayStart, 1) - HOUR));
+  // While a clip is being chosen the detail strip is zoomed to it.
+  let [hFrom, hTo] = clip && clip.win || [0, 0];
+  if (!clip) { hFrom = Math.max(dayStart, Math.min(centre - HOUR / 2, addDays(dayStart, 1) - HOUR)); hTo = hFrom + HOUR; }
+  const tick = [10e3, 15e3, 30e3, 60e3, 120e3, 300e3, 600e3].find(n => (hTo - hFrom) / n <= 8) || 600e3;
+  const secs = tick < 60e3;
   drawStrip($("tlDay"), dayStart, addDays(dayStart, 1), 3 * HOUR, t => pad(new Date(t).getHours()));
-  drawStrip($("tlHour"), hFrom, hFrom + HOUR, 10 * 60e3, t => { const d = new Date(t); return `${pad(d.getHours())}:${pad(d.getMinutes())}`; });
-  $("hourLabel").textContent = `${hhmmss(hFrom).slice(0, 5)}–${hhmmss(hFrom + HOUR).slice(0, 5)}`;
+  drawStrip($("tlHour"), hFrom, hTo, tick, t => hhmmss(t).slice(0, secs ? 8 : 5));
+  $("hourLabel").textContent = `${hhmmss(hFrom).slice(0, secs ? 8 : 5)}–${hhmmss(hTo).slice(0, secs ? 8 : 5)}${clip ? " · zoomed to the clip" : ""}`;
 }
 
 // Live: fMP4 from /live fed through MediaSource, so the page can read when
@@ -573,14 +768,59 @@ async function goLive() {
   } catch (e) { if (live !== me) return; }
   if (live === me) again("Live: stream ended, reconnecting…", 2000);
 }
-// Save the minute around the playhead (in live view: the last minute).
-$("clip").onclick = () => {
-  const p = now() || Date.now();
-  const from = Math.round(p - 30e3), to = Math.round(Math.min(p + 30e3, Date.now()));
-  const a = document.createElement("a");
-  a.href = `download?cam=${encodeURIComponent(cam())}&from=${live ? to - 60e3 : from}&to=${to}`;
-  a.download = ""; document.body.append(a); a.click(); a.remove();
-};
+// Clip: a stretch of footage to download, its start and end red handles
+// on the timelines. It starts as the event being watched, or the minute
+// around the playhead (in live view: the last minute).
+let clip = null;  // { from, to (Unix ms), win: the detail strip's span, drag, preview }
+const CLIP_MAX = HOUR, CLIP_MIN = 1000; // the server sends at most an hour
+function openClip() {
+  let from, to;
+  const p = live ? 0 : now(), e = p && currentEvent(p);
+  if (e) [from, to] = [e.preroll, e.end + 2000];
+  else if (p) [from, to] = [p - 30e3, p + 30e3];
+  else [from, to] = [Date.now() - 60e3, Date.now()];
+  to = Math.min(to, Date.now());
+  clip = { from: Math.round(from), to: Math.round(Math.max(to, from + CLIP_MIN)) };
+  if (clip.to - clip.from > CLIP_MAX) clip.to = clip.from + CLIP_MAX;
+  clipWindow();
+  openPanel("clipPanel"); $("clip").classList.add("on");
+  syncClip(); renderTimelines();
+}
+function closeClip() {
+  clip = null;
+  $("clipPanel").classList.remove("open"); $("clip").classList.remove("on");
+  renderTimelines();
+}
+// The detail strip's span: the clip in the middle third, 2 minutes to an hour.
+function clipWindow() {
+  const len = clip.to - clip.from, span = Math.min(HOUR, Math.max(2 * 60e3, len * 3)), mid = (clip.from + clip.to) / 2;
+  const from = Math.max(dayStart, Math.min(mid - span / 2, addDays(dayStart, 1) - span));
+  clip.win = [from, from + span];
+}
+const clipFits = () => clip.win && clip.from >= clip.win[0] && clip.to <= clip.win[1] && clip.to - clip.from > (clip.win[1] - clip.win[0]) / 8;
+function setClipEdge(edge, t) {
+  t = Math.round(t);
+  if (edge === "from") clip.from = Math.max(clip.to - CLIP_MAX, Math.min(t, clip.to - CLIP_MIN));
+  else clip.to = Math.min(Date.now(), clip.from + CLIP_MAX, Math.max(t, clip.from + CLIP_MIN));
+  syncClip(); renderTimelines();
+}
+function syncClip() {
+  $("clipFrom").textContent = hhmmss(clip.from);
+  $("clipTo").textContent = hhmmss(clip.to);
+  $("clipLen").textContent = dur(clip.to - clip.from) + (midnight(clip.from) !== midnight(Date.now()) ? " · " + longDate(clip.from) : "");
+  $("clipSave").href = `download?cam=${encodeURIComponent(cam())}&from=${clip.from}&to=${clip.to}`;
+}
+$("clip").onclick = () => clip ? closeClip() : openClip();
+$("clipClose").onclick = closeClip;
+document.querySelectorAll("[data-nudge]").forEach(b => b.onclick = () => {
+  const [edge, d] = b.dataset.nudge.split(":");
+  setClipEdge(edge, clip[edge] + Number(d));
+  goTo(clip[edge], true);
+});
+$("clipFromHere").onclick = () => { if (now()) setClipEdge("from", now()); };
+$("clipToHere").onclick = () => { if (now()) setClipEdge("to", now()); };
+// Preview plays the clip and stops at its end (see tick).
+$("clipPreview").onclick = () => { clip.preview = true; goTo(clip.from); v.play().catch(() => {}); };
 $("live").onclick = () => live ? play(now()) : goLive();
 
 // Mark the one event being watched: the one clicked while the playhead is
@@ -597,6 +837,7 @@ function currentEvent(p) {
 }
 function tick() {
   const p = now();
+  if (clip && clip.preview && p >= clip.to) { clip.preview = false; v.pause(); }
   if (start) $("clock").textContent = new Date(p).toLocaleString();
   const cur = currentEvent(p);
   for (const li of $("events").children) li.classList.toggle("current", !!cur && li.dataset.id === cur.id);
@@ -604,6 +845,7 @@ function tick() {
   syncZoneSet();
 }
 v.addEventListener("timeupdate", tick);
+v.addEventListener("seeked", renderTimelines); // paused: no timeupdates to redraw the playhead
 v.addEventListener("error", () => { if (v.src) status.textContent = "playback failed"; });
 // A recording's stream ends where recording broke off (a pause over a
 // minute; shorter ones play out in real time), so the clock never drifts.
@@ -621,10 +863,30 @@ v.addEventListener("ended", async () => {
   setTimeout(() => { if (status.textContent === note) status.textContent = ""; }, 6000);
 });
 
-document.querySelectorAll("[data-jump]").forEach(b => b.addEventListener("click", () => {
-  const base = now() || Date.now() - 60e3;
-  goTo(base + Number(b.dataset.jump) * 1000);
-}));
+const jump = s => goTo((now() || Date.now() - 60e3) + s * 1000);
+document.querySelectorAll("[data-jump]").forEach(b => b.addEventListener("click", () => jump(Number(b.dataset.jump))));
+$("playBtn").onclick = () => { if (!v.src) play(Number(new Date($("when").value)) || Date.now() - 60e3); else if (v.paused) v.play().catch(() => {}); else v.pause(); };
+const syncPlay = () => $("playBtn").classList.toggle("playing", !v.paused);
+v.addEventListener("play", syncPlay); v.addEventListener("pause", syncPlay);
+// Keys: Space play/pause, ←/→ 10 s (Shift: 1 min), [ ] events, C clip
+// (I/O its start and end at the playhead), M bookmark, Esc closes a panel.
+addEventListener("keydown", ev => {
+  const t = ev.target;
+  if (ev.ctrlKey || ev.metaKey || ev.altKey || t.closest("input, select, textarea")) return;
+  if (t.closest("button") && (ev.key === " " || ev.key === "Enter")) return;
+  const k = ev.key.toLowerCase();
+  if (k === " ") $("playBtn").click();
+  else if (k === "arrowleft" || k === "arrowright") jump((k === "arrowleft" ? -1 : 1) * (ev.shiftKey ? 60 : 10));
+  else if (k === "[") $("prevEv").click();
+  else if (k === "]") $("nextEv").click();
+  else if (k === "c") $("clip").click();
+  else if (k === "i" && clip) $("clipFromHere").click();
+  else if (k === "o" && clip) $("clipToHere").click();
+  else if (k === "m" && me.canWrite) $("mark").click();
+  else if (k === "escape") { if (clip) closeClip(); else if ($("markForm").classList.contains("open")) closeMark(); else if (edit) closeEdit(); else return; }
+  else return;
+  ev.preventDefault();
+});
 $("prevEv").onclick = () => {
   const p = now() || Date.now();
   const e = visible().filter(e => e.preroll < p - 3000).pop();
@@ -867,6 +1129,7 @@ $("pathsBtn").onclick = () => {
   showPaths = !showPaths;
   localStorage.setItem("tsv.paths", showPaths ? "1" : "0");
   $("pathsBtn").classList.toggle("on", showPaths);
+  $("pathsBtn").setAttribute("aria-pressed", showPaths);
   drawPaths();
 };
 
@@ -874,6 +1137,7 @@ $("zonesBtn").onclick = () => {
   showZones = !showZones;
   localStorage.setItem("tsv.zones", showZones ? "1" : "0");
   $("zonesBtn").classList.toggle("on", showZones);
+  $("zonesBtn").setAttribute("aria-pressed", showZones);
   drawZones();
 };
 
@@ -883,7 +1147,8 @@ $("zonesBtn").onclick = () => {
 // stored until Save.
 function syncEditor() {
   const z = edit && edit.zones[edit.sel];
-  $("zoneName").disabled = $("zoneColor").disabled = $("zoneDel").disabled = $("zoneIgnore").disabled = !z;
+  $("zoneProps").hidden = !z;
+  renderZoneList();
   $("zoneIgnore").checked = !!(z && z.ignore);
   $("zoneNight").disabled = !(z && z.ignore);
   $("zoneNight").checked = !!(z && z.ignore && z.night);
@@ -892,20 +1157,36 @@ function syncEditor() {
   if (edit) {
     const i = zoneSets.findIndex(x => x.from === edit.set), next = zoneSets[i + 1];
     const when = ms => `${new Date(ms).toLocaleDateString()} ${hhmmss(ms)}`;
-    $("zoneSetInfo").textContent = zoneSets.length < 2 || i < 0 ? "These zones apply to all footage" :
-      `These zones apply to footage ${edit.set ? "from " + when(edit.set) : "from the start"}${next ? " until " + when(next.from) : " on"}`;
+    $("zoneSetInfo").textContent = (zoneSets.length < 2 || i < 0 ? "for all footage" :
+      `for footage ${edit.set ? "from " + when(edit.set) : "from the start"}${next ? " until " + when(next.from) : " onwards"}`) + ` · ${edit.cam}`;
     $("zoneMovedAt").textContent = when(edit.at);
     $("zoneMerge").hidden = !(edit.set > 0);
-    $("zoneSetInfo").hidden = $("zoneMovedL").hidden = !zoneSets.length;
+    $("zoneMovedL").hidden = !zoneSets.length;
   }
   $("zoneHint").textContent = !edit ? "" :
-    edit.drawing ? "Drag on the picture to draw the new zone, then shape it" :
-    z ? "Drag corners to shape it · drag a hollow dot to add a corner · double-click a corner to remove it · drag inside to move it" :
-    edit.zones.length ? "Tap a zone to change it, or add one" : "Add a zone, e.g. the drive";
+    edit.drawing ? `Drag a box on the picture to draw “${edit.drawing.name}”, then shape it` :
+    z ? "On the picture: drag corners to shape it · drag a hollow dot to add a corner · double-click a corner to remove it · drag inside to move it" :
+    edit.zones.length ? "Pick a zone above or on the picture to change it, or add one" : "No zones yet: add one, e.g. the drive";
+}
+function renderZoneList() {
+  const list = $("zoneList"); list.replaceChildren();
+  if (!edit) return;
+  edit.zones.forEach((z, i) => {
+    const b = document.createElement("button");
+    b.type = "button"; b.className = "zchip" + (i === edit.sel ? " sel" : "");
+    b.innerHTML = `<span class="dot" style="background:${zoneColor(z, i)}"></span>${esc(z.name || "(no name)")}${z.ignore ? `<span class="tag">${z.night ? "ignored at night" : "ignored"}</span>` : ""}`;
+    b.onclick = () => { edit.sel = i; edit.drawing = false; syncEditor(); drawZones(); };
+    list.append(b);
+  });
+  const add = document.createElement("button");
+  add.type = "button"; add.className = "zchip add" + (edit.drawing ? " sel" : "");
+  add.textContent = edit.drawing ? "Drawing…" : "+ New zone";
+  add.onclick = () => { if (edit.zones.length >= 16) { status.textContent = "At most 16 zones"; return; } newZone(); syncEditor(); drawZones(); };
+  list.append(add);
 }
 function closeEdit() {
   edit = null;
-  $("zoneEdit").classList.remove("open"); $("zoneEditBtn").classList.remove("on");
+  $("zoneEdit").classList.remove("open"); $("zoneEditBtn").classList.remove("on"); renderZoneList();
   drawZones(); drawPaths();
 }
 $("zoneEditBtn").onclick = () => {
@@ -916,7 +1197,7 @@ $("zoneEditBtn").onclick = () => {
   edit = { cam: cam(), zones: zones.map(z => ({ ...z, poly: z.poly.map(p => [...p]) })), sel: -1, drawing: false, drag: null,
     set: zoneSet ? zoneSet.from : 0, at: Math.round(live || !start ? Date.now() : now()) };
   $("zoneMoved").checked = false;
-  $("zoneEdit").classList.add("open"); $("zoneEditBtn").classList.add("on"); pl.replaceChildren();
+  openPanel("zoneEdit"); $("zoneEditBtn").classList.add("on"); pl.replaceChildren();
   if (!zones.length) newZone();
   if (!v.videoWidth && !live) play(Date.now() - 60e3); // something to draw on
   syncEditor(); drawZones();
@@ -928,13 +1209,12 @@ function newZone() {
   edit.drawing = { name: `zone ${n}`, color: PALETTE.find(c => !used.includes(c)) || PALETTE[edit.zones.length % PALETTE.length] };
   edit.sel = -1;
 }
-$("zoneNew").onclick = () => { if (edit.zones.length >= 16) { status.textContent = "At most 16 zones"; return; } newZone(); syncEditor(); drawZones(); };
-$("zoneName").oninput = () => { const z = edit && edit.zones[edit.sel]; if (z) { z.name = $("zoneName").value; drawZones(); } };
-$("zoneColor").oninput = () => { const z = edit && edit.zones[edit.sel]; if (z) { z.color = $("zoneColor").value; drawZones(); } };
+$("zoneName").oninput = () => { const z = edit && edit.zones[edit.sel]; if (z) { z.name = $("zoneName").value; renderZoneList(); drawZones(); } };
+$("zoneColor").oninput = () => { const z = edit && edit.zones[edit.sel]; if (z) { z.color = $("zoneColor").value; renderZoneList(); drawZones(); } };
 $("zoneIgnore").onchange = () => { const z = edit && edit.zones[edit.sel]; if (z) { z.ignore = $("zoneIgnore").checked; if (!z.ignore) z.night = false; syncEditor(); drawZones(); } };
-$("zoneNight").onchange = () => { const z = edit && edit.zones[edit.sel]; if (z) { z.night = z.ignore && $("zoneNight").checked; drawZones(); } };
+$("zoneNight").onchange = () => { const z = edit && edit.zones[edit.sel]; if (z) { z.night = z.ignore && $("zoneNight").checked; renderZoneList(); drawZones(); } };
 $("zoneDel").onclick = () => { if (edit && edit.zones[edit.sel]) { edit.zones.splice(edit.sel, 1); edit.sel = -1; syncEditor(); drawZones(); } };
-$("zoneCancel").onclick = closeEdit;
+$("zoneCancel").onclick = $("zoneClose").onclick = closeEdit;
 $("zoneSave").onclick = async () => {
   const body = { cam: edit.cam, zones: edit.zones.map((z, i) => ({ name: z.name.trim(), color: zoneColor(z, i),
     ignore: !!z.ignore, night: !!(z.ignore && z.night), poly: z.poly.map(p => p.map(c => Math.round(c * 1e4) / 1e4)) })) };
@@ -1035,8 +1315,8 @@ if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catc
   $("who").textContent = me.canWrite ? me.name : `${me.name} (view only)`;
   $("mark").hidden = !me.canWrite;
   $("zoneEditBtn").hidden = !me.canWrite;
-  $("zonesBtn").classList.toggle("on", showZones);
-  $("pathsBtn").classList.toggle("on", showPaths);
+  $("zonesBtn").classList.toggle("on", showZones); $("zonesBtn").setAttribute("aria-pressed", showZones);
+  $("pathsBtn").classList.toggle("on", showPaths); $("pathsBtn").setAttribute("aria-pressed", showPaths);
   $("searchForm").hidden = !me.search;
   const cams = await (await fetch("api/cameras")).json();
   for (const c of cams) $("cam").add(new Option(c, c));

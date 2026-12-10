@@ -158,6 +158,15 @@ Phones reach it over the tailnet with
 must be turned on for the tailnet). Open the `https://<host>.<tailnet>.ts.net`
 address and use "Add to Home screen" or "Install app" to get it as an app.
 
+On the page, **Clip** marks a stretch to download: it starts as the event
+being watched (or the minute around the playhead), shown as red handles on
+the timelines. Drag them, nudge them by a second, or set them to the
+playhead; the hour strip zooms to the clip while it is open, and the
+picture shows the frame where it cuts. Preview plays just the clip; a
+download is at most an hour. Keys: Space play/pause, ←/→ 10 s (Shift:
+1 min), `[` `]` previous/next event, C clip (I/O: start/end at the
+playhead), M bookmark, Esc closes a panel.
+
 ```sh
 journalctl --user -u tsvd@cam1 -f
 systemctl --user restart tsvd@cam1   # after go install ./cmd/...
