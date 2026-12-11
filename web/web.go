@@ -19,9 +19,11 @@
 //	                                  (X-TSV-Start: first frame's ms, X-TSV-Codec: for MediaSource);
 //	                                  503 if the camera is not recording
 //	GET /download?cam=&from=&to=      a regular MP4 file (index first, Content-Length), at most MaxDownload
+//	GET /download?render=             a redacted MP4 made by POST /api/redact/render (see redact.go)
 //	GET /thumb?cam=&t=                JPEG of the keyframe at or before t (needs ffmpeg; cached)
-//	GET /api/me                       {"login", "name", "canWrite", "search"}: who the server thinks
-//	                                  is asking, and whether it can search
+//	GET /api/me                       {"login", "name", "canWrite", "search", "redact"}: who the server
+//	                                  thinks is asking, whether it can search, and whether it can hide
+//	                                  people (redact: it has a detector)
 //	POST /api/hide {"cam", "id"}      hide an event (a tombstone; nothing is deleted)
 //	POST /api/restore {"cam", "id"}   bring a hidden event back
 //	POST /api/bookmark {"cam", "t", "note"}  mark an instant; returns the new event
@@ -87,6 +89,7 @@ import (
 	"git.catkin.dev/tauraamui/tsv"
 	"git.catkin.dev/tauraamui/tsv/fmp4"
 	"git.catkin.dev/tauraamui/tsv/night"
+	"git.catkin.dev/tauraamui/tsv/redact"
 	"git.catkin.dev/tauraamui/tsv/search"
 )
 
@@ -113,6 +116,12 @@ type Options struct {
 	Writers []string
 	// Search embeds descriptions for /api/search; nil turns search off.
 	Search Embedder
+	// Detector loads the object detector for redacted downloads (called
+	// on first use); nil: they can hide zones only.
+	Detector func() (redact.Detector, error)
+	// RedactDir holds redacted downloads while they are made and for an
+	// hour after; empty: a new directory under the system's temporary one.
+	RedactDir string
 }
 
 // Handler serves the API, the video and the page.
@@ -120,6 +129,7 @@ func Handler(store tsv.Store, opts Options) http.Handler {
 	s := &server{store: store, thumbDir: opts.ThumbDir, thumbSem: make(chan struct{}, 2),
 		audit: openAudit(opts.AuditLog), writers: opts.Writers, embedder: opts.Search,
 		index: &search.Index{Store: store, Model: search.ModelMobileCLIPS2}}
+	s.redact = newRedactor(opts.RedactDir, opts.Detector)
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/cameras", s.cameras)
 	mux.HandleFunc("GET /api/at", s.at)
@@ -138,6 +148,9 @@ func Handler(store tsv.Store, opts Options) http.Handler {
 	mux.HandleFunc("POST /api/zones", s.saveZones)
 	mux.HandleFunc("GET /api/paths", s.paths)
 	mux.HandleFunc("GET /api/storage", s.storage)
+	mux.HandleFunc("GET /api/redact/plan", s.redactPlan)
+	mux.HandleFunc("POST /api/redact/render", s.redactRender)
+	mux.HandleFunc("GET /api/redact/render", s.renderStatus)
 	sub, _ := fs.Sub(static, "static")
 	mux.Handle("GET /", http.FileServerFS(sub))
 	return mux
@@ -153,6 +166,7 @@ type server struct {
 	index    *search.Index
 	zoneMu   sync.Mutex // one zone save at a time
 	secs     hourSecs   // /api/storage: seconds recorded in closed hour files
+	redact   *redactor
 }
 
 func writeJSON(w http.ResponseWriter, v any) {

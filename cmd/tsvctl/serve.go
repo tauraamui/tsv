@@ -1,8 +1,13 @@
 package main
 
 import (
+	"sync"
+
 	"flag"
 	"fmt"
+	"git.catkin.dev/tauraamui/tsv/detect"
+	"git.catkin.dev/tauraamui/tsv/detect/yolox"
+	"git.catkin.dev/tauraamui/tsv/redact"
 	"net"
 	"net/http"
 	"os"
@@ -26,6 +31,8 @@ func cmdServe(args []string) error {
 	writers := fs.String("writers", "", "comma-separated Tailscale logins (or local) allowed to hide and bookmark; empty: everyone")
 	clipDir := fs.String("clip", defaultClipDir(), "MobileCLIP model directory for search by description (empty: no search)")
 	ortLib := fs.String("ort", "/usr/lib/libonnxruntime.so", "ONNX Runtime shared library")
+	model := fs.String("model", defaultModel(), "YOLOX ONNX model for hiding people in downloads (empty: zones only)")
+	threads := fs.Int("threads", 4, "CPU threads for hiding people in downloads")
 	fs.Parse(args)
 	if fs.NArg() > 0 {
 		return fmt.Errorf("unexpected argument %q", fs.Arg(0))
@@ -48,6 +55,13 @@ func cmdServe(args []string) error {
 		opts.Search = &lazyText{dir: *clipDir, lib: *ortLib}
 	} else if *clipDir != "" {
 		fmt.Fprintf(os.Stderr, "no search model in %s: search is off\n", *clipDir)
+	}
+	if *model != "" {
+		if _, err := os.Stat(*model); err == nil {
+			opts.Detector = (&lazyDetector{path: *model, lib: *ortLib, threads: *threads}).load
+		} else {
+			fmt.Fprintf(os.Stderr, "no detector model at %s: redacted downloads can hide zones only\n", *model)
+		}
 	}
 	srv := &http.Server{
 		Handler:           web.Handler(tsv.Store{Root: *root}, opts),
@@ -85,4 +99,29 @@ func splitList(s string) []string {
 		}
 	}
 	return out
+}
+
+// lazyDetector loads the YOLOX model on the first redacted download.
+// The server runs one redaction at a time, so one model is enough.
+type lazyDetector struct {
+	path, lib string
+	threads   int
+	once      sync.Once
+	det       redact.Detector
+	err       error
+}
+
+func (l *lazyDetector) load() (redact.Detector, error) {
+	l.once.Do(func() {
+		if l.err = clip.Init(l.lib); l.err != nil {
+			return
+		}
+		m, err := yolox.Load(l.path, l.threads)
+		if err != nil {
+			l.err = err
+			return
+		}
+		l.det = func(bgr []byte, w, h int) ([]detect.Box, error) { return m.Detect(bgr, w, h, redactConf) }
+	})
+	return l.det, l.err
 }

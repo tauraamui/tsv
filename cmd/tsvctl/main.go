@@ -297,6 +297,8 @@ func cmdExport(args []string) error {
 	fs := flag.NewFlagSet("export", flag.ExitOnError)
 	var q queryFlags
 	q.register(fs)
+	var rf redactFlags
+	rf.register(fs)
 	clipN := fs.Int("clip", 0, "export only clip number N from the query (as listed by tsvctl query)")
 	clipSpec := fs.String("clips", "", `export only these clips: numbers/ranges like 1,3,5-8 (default with -kind: all)`)
 	gap := fs.Duration("merge", 0, "join events whose footage is less than this apart into one chapter (overlaps always join)")
@@ -310,6 +312,10 @@ With -kind (or -clips): only the matching events in the window, back to back,
 one chapter each; the footage between them is left out.
   tsvctl export -today -kind person -o people.mp4
   tsvctl export -from 15:00 -to 18:00 -kind vehicle -merge 10s -o cars.mp4
+With -redact and/or -redact-zone, people (or other kinds) and whole zones are
+pixelated, for footage to be shared; this decodes and re-encodes it, so it is
+slower and needs the detector's model. The stored footage is not changed.
+  tsvctl export -today -kind vehicle -redact person -redact-zone street -o cars.mp4
 
 `)
 		fs.PrintDefaults()
@@ -372,6 +378,14 @@ one chapter each; the footage between them is left out.
 		return errors.New("give a window (-from/-to, -last, -today), a -kind, or -clips; see tsvctl export -h")
 	}
 
+	var rd *redactor
+	if rf.on() && len(reels) > 0 {
+		if rd, err = rf.open(store, reels[0].Camera); err != nil {
+			return err
+		}
+		defer rd.close()
+	}
+
 	remux := strings.HasSuffix(*out, ".mp4") || strings.HasSuffix(*out, ".mkv")
 	tmp, err := os.MkdirTemp(filepath.Dir(*out), ".tsvctl-export-")
 	if err != nil {
@@ -409,18 +423,23 @@ one chapter each; the footage between them is left out.
 		sp := &spans[i]
 		w := io.Writer(raw)
 		var part *os.File
-		if remux {
-			if part, err = os.Create(filepath.Join(tmp, fmt.Sprintf("%04d.h264", i))); err != nil {
+		partPath := filepath.Join(tmp, fmt.Sprintf("%04d.h264", i))
+		if remux || rd != nil {
+			if part, err = os.Create(partPath); err != nil {
 				return err
 			}
 			w = part
 		}
+		var stamps []int64
 		err := store.ExportRange(r.Camera, r.From, r.To, w, func(rec tsv.Record) {
 			if sp.frames == 0 {
 				sp.first = rec.TS
 			}
 			sp.last = rec.TS
 			sp.frames++
+			if rd != nil {
+				stamps = append(stamps, rec.TS)
+			}
 		})
 		if part != nil {
 			if cerr := part.Close(); err == nil {
@@ -433,6 +452,20 @@ one chapter each; the footage between them is left out.
 		sp.fps = 30
 		if sp.frames > 1 && sp.last > sp.first {
 			sp.fps = float64(sp.frames-1) / time.Duration(sp.last-sp.first).Seconds()
+		}
+		if rd != nil && sp.frames > 0 {
+			fmt.Fprintf(os.Stderr, "redacting %d/%d: %s → %s (%d frames)\n", i+1, len(reels),
+				local(sp.first).Format("15:04:05"), local(sp.last).Format("15:04:05"), sp.frames)
+			st, err := rd.reel(partPath, stamps, sp.fps)
+			if err != nil {
+				return fmt.Errorf("redacting %s → %s: %w", local(sp.first).Format("15:04:05"), local(sp.last).Format("15:04:05"), err)
+			}
+			sp.frames = st.Frames // what the decoder gave back
+			if raw != nil {
+				if err := appendFile(raw, partPath); err != nil {
+					return err
+				}
+			}
 		}
 		total += sp.frames
 	}
@@ -469,6 +502,9 @@ one chapter each; the footage between them is left out.
 		}
 	}
 
+	if rd != nil {
+		defer fmt.Println(rd.summary(reels))
+	}
 	if len(reels) == 1 && len(reels[0].Clips) <= 1 {
 		sp := spans[0]
 		fmt.Printf("wrote %s: %d frames, %v, %s → %s\n", *out, sp.frames, time.Duration(sp.last-sp.first).Round(time.Millisecond),
@@ -573,6 +609,17 @@ func (s span) seconds() float64 {
 		return 0
 	}
 	return float64(s.frames) / s.fps
+}
+
+// appendFile copies the file at path to the end of w.
+func appendFile(w io.Writer, path string) error {
+	f, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	_, err = io.Copy(w, f)
+	return err
 }
 
 func ffmpeg(args ...string) error {

@@ -194,6 +194,37 @@
   .clip-acts { display: flex; gap: .45rem; margin-left: auto; }
   .clip-acts button, .clip-acts a { display: inline-flex; align-items: center; gap: .4rem; padding: .42rem .8rem; }
   #clipLen { font-variant-numeric: tabular-nums; }
+  /* Redaction: what the download hides, previewed over the picture. */
+  .redact { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem .5rem; padding-top: .55rem; border-top: 1px solid var(--line); }
+  .redact .lab { font-size: 12px; color: var(--dim); margin-right: .2rem; }
+  .redact[hidden] { display: none; }
+  .rd-zones { display: contents; }
+  .rchip { display: inline-flex; align-items: center; gap: .35rem; padding: .22rem .6rem; border: 1px solid var(--line); border-radius: 999px; font-size: 13px; background: var(--bg); cursor: pointer; user-select: none; }
+  .rchip[hidden] { display: none; }
+  .rchip input { margin: 0; accent-color: var(--cut); }
+  .rchip:has(input:checked) { border-color: rgba(255,82,82,.6); background: rgba(255,82,82,.1); }
+  .rd-status { font-size: 12px; color: var(--dim); margin-left: auto; font-variant-numeric: tabular-nums; }
+  .rd-status.err { color: var(--cut); }
+  .rd-bar { height: 4px; border-radius: 2px; background: var(--line); overflow: hidden; }
+  .rd-bar[hidden] { display: none; }
+  .rd-bar i { display: block; height: 100%; width: 0; background: var(--cut); transition: width .3s; }
+  .rd-objects { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: .35rem; }
+  .rd-objects:empty { display: none; }
+  .rd-objects li { display: inline-flex; align-items: center; gap: .1rem; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); font-size: 12px; overflow: hidden; }
+  .rd-objects li button { border: 0; border-radius: 0; background: none; padding: .25rem .5rem; font-size: 12px; }
+  .rd-objects li .who { color: var(--fg); display: inline-flex; align-items: center; gap: .35rem; }
+  .rd-objects li .who i { width: 8px; height: 8px; border-radius: 2px; }
+  .rd-objects li .t { color: var(--dim); font-variant-numeric: tabular-nums; }
+  .rd-objects li .st { border-left: 1px solid var(--line); color: var(--cut); }
+  .rd-objects li.kept .st { color: var(--animal); }
+  .rd-objects li.kept { border-color: rgba(139,209,124,.5); }
+  .rd-objects li.here { box-shadow: 0 0 0 1px var(--fg) inset; }
+  #redactLayer { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+  #clipSave.busy { opacity: .6; cursor: progress; }
+  #redactBoxes .box { fill: transparent; stroke-width: 2; pointer-events: all; cursor: pointer; }
+  #redactBoxes .box.hid { stroke: var(--cut); }
+  #redactBoxes .box.kept { stroke: var(--animal); stroke-dasharray: 6 4; }
+  #redactBoxes .tag { font: 600 12px system-ui, sans-serif; paint-order: stroke; stroke: rgba(0,0,0,.8); stroke-width: 3px; pointer-events: none; }
   .mark-row { display: flex; gap: .45rem; flex-wrap: wrap; }
   #markNote { flex: 1 1 14rem; background: var(--bg); }
   .zlist { display: flex; flex-wrap: wrap; gap: .35rem; }
@@ -308,6 +339,8 @@
       <video id="v" controls muted playsinline></video>
       <svg class="zones" id="pathLayer" aria-label="Paths" preserveAspectRatio="none"></svg>
       <svg class="zones" id="zoneLayer" aria-label="Zones" preserveAspectRatio="none"></svg>
+      <canvas class="zones" id="redactLayer" aria-hidden="true"></canvas>
+      <svg class="zones" id="redactBoxes" aria-label="What the download hides" preserveAspectRatio="none"></svg>
       <div class="clock" id="clock"></div>
     </div>
     <div class="transport">
@@ -341,7 +374,16 @@
           <a class="btn primary" id="clipSave" download><svg viewBox="0 0 24 24"><path d="M12 4v11m-5-5 5 5 5-5M5 20h14"/></svg>Download MP4</a>
         </div>
       </div>
-      <div class="hint">Drag the red handles on the timelines to move the start and end; the picture shows the frame where it cuts.</div>
+      <div class="redact">
+        <span class="lab">Hide in the download</span>
+        <label class="rchip" id="rdPersonL"><input type="checkbox" id="rdPerson"> People</label>
+        <label class="rchip" id="rdVehicleL"><input type="checkbox" id="rdVehicle"> Vehicles</label>
+        <span id="rdZones" class="rd-zones"></span>
+        <span class="rd-status" id="rdStatus"></span>
+      </div>
+      <div class="rd-bar" id="rdBar" hidden><i id="rdBarFill"></i></div>
+      <ul class="rd-objects" id="rdObjects"></ul>
+      <div class="hint" id="clipHint">Drag the red handles on the timelines to move the start and end; the picture shows the frame where it cuts.</div>
     </div>
     <form class="panel" id="markForm" autocomplete="off">
       <div class="ph"><strong id="markTitle">Bookmark</strong><span class="spacer"></span><button type="button" class="x" id="markClose" title="Close  Esc" aria-label="Close">✕</button></div>
@@ -925,11 +967,13 @@ function openClip() {
   if (clip.to - clip.from > CLIP_MAX) clip.to = clip.from + CLIP_MAX;
   clipWindow();
   openPanel("clipPanel"); $("clip").classList.add("on");
+  renderRedactChips(); rd.keep = new Set(); rd.key = "";
   syncClip(); renderTimelines();
 }
 function closeClip() {
   clip = null;
   $("clipPanel").classList.remove("open"); $("clip").classList.remove("on");
+  clearTimeout(rd.timer); rd.plan = null; rd.key = ""; renderRdObjects(); drawRedact();
   renderTimelines();
 }
 // The detail strip's span: the clip in the middle third, 2 minutes to an hour.
@@ -950,6 +994,7 @@ function syncClip() {
   $("clipTo").textContent = hhmmss(clip.to);
   $("clipLen").textContent = dur(clip.to - clip.from) + (midnight(clip.from) !== midnight(Date.now()) ? " · " + longDate(clip.from) : "");
   $("clipSave").href = `download?cam=${encodeURIComponent(cam())}&from=${clip.from}&to=${clip.to}`;
+  rdSync();
 }
 $("clip").onclick = () => clip ? closeClip() : openClip();
 $("clipClose").onclick = closeClip;
@@ -960,6 +1005,276 @@ document.querySelectorAll("[data-nudge]").forEach(b => b.onclick = () => {
 });
 $("clipFromHere").onclick = () => { if (now()) setClipEdge("from", now()); };
 $("clipToHere").onclick = () => { if (now()) setClipEdge("to", now()); };
+// Redaction: the Clip panel can hide people, vehicles and zones in the
+// download. People and vehicles are found on the server (api/redact/plan:
+// each object followed through the clip, with an id) and drawn here,
+// pixelated over the picture the way the download will have them, so the
+// preview shows the result; clicking one (or its chip) leaves it visible.
+// The download is then made on the server (api/redact/render) and fetched.
+const RD_MAX = 10 * 60e3; // the server redacts at most 10 minutes
+const rd = Object.assign({ person: false, vehicle: false, zones: [] }, JSON.parse(localStorage.getItem("tsv.redact") || "{}"));
+rd.keep = new Set(); rd.plan = null; rd.key = ""; rd.timer = 0; rd.busy = false;
+const rdKinds = () => [rd.person && me.redact && "person", rd.vehicle && me.redact && "vehicle"].filter(Boolean);
+const rdZoneNames = () => rd.zones.filter(n => zoneNames().some(z => z.toLowerCase() === n.toLowerCase()));
+const rdOn = () => !!clip && (rdKinds().length > 0 || rdZoneNames().length > 0);
+const rdSave = () => localStorage.setItem("tsv.redact", JSON.stringify({ person: rd.person, vehicle: rd.vehicle, zones: rd.zones }));
+function zoneNames() {
+  const names = new Map();
+  for (const set of [...zoneSets].reverse()) for (const z of set.zones) if (!names.has(z.name.toLowerCase())) names.set(z.name.toLowerCase(), z.name);
+  return [...names.values()];
+}
+function rdStatus(text, err) { $("rdStatus").textContent = text; $("rdStatus").classList.toggle("err", !!err); }
+function rdBar(f) { $("rdBar").hidden = f == null; $("rdBarFill").style.width = `${Math.round((f || 0) * 100)}%`; }
+
+// The chips: People, Vehicles (if the server has a detector) and a chip
+// per zone the camera has.
+function renderRedactChips() {
+  $("rdPersonL").hidden = $("rdVehicleL").hidden = !me.redact;
+  $("rdPerson").checked = rd.person; $("rdVehicle").checked = rd.vehicle;
+  const box = $("rdZones"); box.replaceChildren();
+  for (const n of zoneNames()) {
+    const l = document.createElement("label"), i = document.createElement("input");
+    l.className = "rchip"; i.type = "checkbox";
+    i.checked = rd.zones.some(z => z.toLowerCase() === n.toLowerCase());
+    i.onchange = () => {
+      rd.zones = rd.zones.filter(z => z.toLowerCase() !== n.toLowerCase());
+      if (i.checked) rd.zones.push(n);
+      rdSave(); rdSync();
+    };
+    l.append(i, " " + n);
+    box.append(l);
+  }
+  document.querySelector(".redact").hidden = !me.redact && !zoneNames().length;
+}
+$("rdPerson").onchange = () => { rd.person = $("rdPerson").checked; rdSave(); rdSync(); };
+$("rdVehicle").onchange = () => { rd.vehicle = $("rdVehicle").checked; rdSave(); rdSync(); };
+
+// After any change to the clip or the choices: the download button, and
+// (a moment after the handles stop moving) what to hide.
+function rdSync() {
+  if (!clip) return;
+  const on = rdOn();
+  $("clipSave").lastChild.textContent = on ? "Download redacted MP4" : "Download MP4";
+  $("clipHint").textContent = on
+    ? "The picture shows what the download hides. Click a box (or its chip) to leave that one in. Check the preview before sharing: someone small or half hidden can be missed."
+    : "Drag the red handles on the timelines to move the start and end; the picture shows the frame where it cuts.";
+  clearTimeout(rd.timer);
+  if (!on) { rd.plan = null; rd.key = ""; rdStatus(""); rdBar(null); renderRdObjects(); drawRedact(); return; }
+  if (clip.to - clip.from > RD_MAX) { rdStatus("Redacted downloads are at most 10 minutes", true); rd.plan = null; rd.key = ""; renderRdObjects(); drawRedact(); return; }
+  const kinds = rdKinds();
+  if (!kinds.length) { rd.plan = null; rd.key = ""; rdStatus(""); rdBar(null); renderRdObjects(); drawRedact(); return; }
+  const key = `${cam()}|${clip.from}|${clip.to}|${kinds}`;
+  if (key === rd.key) { drawRedact(); return; }
+  rdStatus("Waiting for the clip to settle…"); rdBar(null);
+  rd.timer = setTimeout(() => rdFetchPlan(key, kinds), 700);
+}
+async function rdFetchPlan(key, kinds) {
+  const old = rd.plan, oldKeep = rd.keep;
+  rd.key = key; rd.plan = null;
+  const url = `api/redact/plan?cam=${encodeURIComponent(cam())}&from=${clip.from}&to=${clip.to}&kinds=${kinds}`;
+  for (;;) {
+    let j;
+    try { const r = await fetch(url); if (!r.ok) throw new Error((await r.text()).trim()); j = await r.json(); }
+    catch (e) { if (rd.key === key) { rdStatus(e.message, true); rdBar(null); } return; }
+    if (rd.key !== key) return; // the clip changed meanwhile
+    if (j.state === "failed") { rdStatus("Finding what to hide failed: " + j.error, true); rdBar(null); return; }
+    if (j.state === "ready") {
+      rd.plan = j;
+      rd.keep = carryKeep(old, oldKeep, j);
+      const n = j.objects.length;
+      rdStatus(n ? `${n} found` : `No ${kinds.join(" or ").replace("person", "people").replace("vehicle", "vehicles")} found`);
+      rdBar(null); renderRdObjects(); drawRedact();
+      return;
+    }
+    rdStatus(j.stage === "waiting" ? "Waiting for another job…" : j.stage === "exporting" ? "Reading the clip…" : `Finding ${kinds.join(" and ").replace("person", "people").replace("vehicle", "vehicles")}… ${Math.round(j.done * 100)}%`);
+    rdBar(j.done);
+    await new Promise(res => setTimeout(res, 700));
+  }
+}
+// Moving the clip's ends finds everything again, with new ids: keep
+// leaving in whoever was left in, matched by where they were.
+function carryKeep(old, keep, plan) {
+  const out = new Set();
+  if (!old || !keep.size) return out;
+  for (const o of old.objects) {
+    if (!keep.has(o.id)) continue;
+    const at = new Map(o.boxes.map(b => [b[0], b]));
+    for (const n of plan.objects) if (n.kind === o.kind && n.boxes.some(b => at.has(b[0]) && iou(at.get(b[0]), b) > .5)) out.add(n.id);
+  }
+  return out;
+}
+function iou(a, b) {
+  const w = Math.min(a[3], b[3]) - Math.max(a[1], b[1]), h = Math.min(a[4], b[4]) - Math.max(a[2], b[2]);
+  if (w <= 0 || h <= 0) return 0;
+  const i = w * h;
+  return i / ((a[3] - a[1]) * (a[4] - a[2]) + (b[3] - b[1]) * (b[4] - b[2]) - i);
+}
+// Where an object is hidden at t, as the server does it
+// (redact.Object.At): every box seen within hold; in a longer gap
+// between sightings, the ones either side.
+function rdAt(o, t, hold) {
+  const bs = o.boxes, n = bs.length;
+  if (!n || t < bs[0][0] - hold || t > bs[n - 1][0] + hold) return [];
+  let lo = 0, hi = n;
+  while (lo < hi) { const m = (lo + hi) >> 1; if (bs[m][0] < t - hold) lo = m + 1; else hi = m; }
+  const out = [];
+  for (let i = lo; i < n && bs[i][0] <= t + hold; i++) out.push(bs[i]);
+  if (!out.length && lo > 0 && lo < n) out.push(bs[lo - 1], bs[lo]);
+  return out;
+}
+const rdName = o => `${o.kind === "person" ? "Person" : o.kind[0].toUpperCase() + o.kind.slice(1)} ${o.id}`;
+function toggleKeep(id) {
+  if (rd.keep.has(id)) rd.keep.delete(id); else rd.keep.add(id);
+  renderRdObjects(); drawRedact();
+}
+// A chip per object found: who, when, and whether the download hides it.
+// Clicking the name goes to where it is first seen.
+function renderRdObjects() {
+  const ul = $("rdObjects"); ul.replaceChildren();
+  if (!rd.plan || !clip) return;
+  for (const o of rd.plan.objects) {
+    const li = document.createElement("li"), kept = rd.keep.has(o.id);
+    li.className = kept ? "kept" : ""; li.dataset.id = o.id;
+    const t0 = o.boxes[0][0], t1 = o.boxes[o.boxes.length - 1][0];
+    li.innerHTML = `<button class="who" title="Go to where it is first seen"><i style="background:${kindColor(o.kind)}"></i>${esc(rdName(o))} <span class="t">${hhmmss(t0)}${t1 - t0 >= 1000 ? " · " + dur(t1 - t0) : ""}</span></button>` +
+      `<button class="st" title="${kept ? "Hide it in the download" : "Leave it in the download"}">${kept ? "Shown" : "Hidden"}</button>`;
+    li.querySelector(".who").onclick = () => goTo(Math.max(clip.from, t0), true);
+    li.querySelector(".st").onclick = () => toggleKeep(o.id);
+    ul.append(li);
+  }
+}
+
+// The preview: pixelated over the picture, blocks the same size as in the
+// download (a quarter of a box's shorter side, at least 16 pixels; zones
+// in 1/40 of the width), with a box round each object to click.
+const rl = $("redactLayer"), rbx = $("redactBoxes"), rtmp = document.createElement("canvas");
+let rdBlocks = { key: "", blocks: [] };
+function drawRedact() {
+  const ctx = rl.getContext("2d"), dpr = devicePixelRatio || 1;
+  const W = v.clientWidth, H = v.clientHeight;
+  if (rl.width !== Math.round(W * dpr) || rl.height !== Math.round(H * dpr)) { rl.width = Math.round(W * dpr); rl.height = Math.round(H * dpr); }
+  ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.clearRect(0, 0, rl.width, rl.height);
+  rbx.replaceChildren();
+  const f = frameRect(), t = now();
+  const here = new Set();
+  if (!f || !t || live || !rdOn() || edit || t < clip.from - 2000 || t > clip.to + 500) { markHere(here); return; }
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  const vw = v.videoWidth, vh = v.videoHeight;
+  // Zones: the blocks of the picture they touch, as the server picks them.
+  const names = rdZoneNames().map(n => n.toLowerCase()), set = zoneSetAt(t);
+  const zs = set ? set.zones.filter(z => names.includes(z.name.toLowerCase())) : [];
+  if (zs.length) {
+    const block = Math.max(16, vw / 40), key = `${set.from}|${names}|${vw}x${vh}`;
+    if (rdBlocks.key !== key) rdBlocks = { key, blocks: areaBlocks(zs, vw, vh, block) };
+    for (const b of rdBlocks.blocks) pixelate(ctx, f, vw, vh, b[0] / vw, b[1] / vh, b[2] / vw, b[3] / vh, block);
+  }
+  if (rd.plan) {
+    const svgEl = (tag, attrs, text) => { const e = document.createElementNS(SVGNS, tag); for (const k in attrs) e.setAttribute(k, attrs[k]); if (text) e.textContent = text; rbx.append(e); return e; };
+    rbx.setAttribute("viewBox", `0 0 ${W} ${H}`);
+    for (const o of rd.plan.objects) {
+      const rs = rdAt(o, t, rd.plan.hold);
+      if (!rs.length) continue;
+      here.add(o.id);
+      const kept = rd.keep.has(o.id);
+      if (!kept) for (const r of rs) {
+        const sw = (r[3] - r[1]) * vw, sh = (r[4] - r[2]) * vh;
+        pixelate(ctx, f, vw, vh, r[1], r[2], r[3], r[4], Math.max(16, Math.min(sw, sh) / 4));
+      }
+      // One box round all of it, to click.
+      const x1 = Math.min(...rs.map(r => r[1])), y1 = Math.min(...rs.map(r => r[2])), x2 = Math.max(...rs.map(r => r[3])), y2 = Math.max(...rs.map(r => r[4]));
+      const X = f.x + x1 * f.w, Y = f.y + y1 * f.h;
+      const box = svgEl("rect", { x: X, y: Y, width: (x2 - x1) * f.w, height: (y2 - y1) * f.h, rx: 3, class: "box " + (kept ? "kept" : "hid") });
+      const title = document.createElementNS(SVGNS, "title");
+      title.textContent = `${rdName(o)}: ${kept ? "shown in the download (click to hide)" : "hidden in the download (click to leave it in)"}`;
+      box.append(title);
+      box.onclick = ev => { ev.stopPropagation(); toggleKeep(o.id); };
+      svgEl("text", { x: X + 3, y: Math.max(12, Y - 4), class: "tag", fill: kept ? kindColor("animal") : kindColor("cut") }, `${o.id}${kept ? " · shown" : ""}`);
+    }
+  }
+  markHere(here);
+}
+// The chips of the objects on screen now are outlined.
+function markHere(here) {
+  for (const li of $("rdObjects").children) li.classList.toggle("here", here.has(Number(li.dataset.id)));
+}
+// pixelate draws the part of the frame (fractions x1..x2, y1..y2) in
+// blocks of block video pixels, over the picture at f.
+function pixelate(ctx, f, vw, vh, x1, y1, x2, y2, block) {
+  const sx = x1 * vw, sy = y1 * vh, sw = (x2 - x1) * vw, sh = (y2 - y1) * vh;
+  if (sw < 1 || sh < 1) return;
+  const cols = Math.max(1, Math.ceil(sw / block)), rows = Math.max(1, Math.ceil(sh / block));
+  if (rtmp.width < cols) rtmp.width = cols;
+  if (rtmp.height < rows) rtmp.height = rows;
+  const t = rtmp.getContext("2d");
+  t.imageSmoothingEnabled = true; t.imageSmoothingQuality = "high";
+  // Whole blocks from the box's corner (the last running past its edge,
+  // trimmed below), so each block averages the same pixels as on the server.
+  const bw = Math.min(cols * block, vw - sx), bh = Math.min(rows * block, vh - sy);
+  t.drawImage(v, sx, sy, bw, bh, 0, 0, cols, rows);
+  // Each block is block pixels; the last in a row or column is cut short
+  // at the box's edge, as in the download.
+  const X = f.x + x1 * f.w, Y = f.y + y1 * f.h;
+  ctx.save();
+  ctx.beginPath(); ctx.rect(X, Y, (x2 - x1) * f.w, (y2 - y1) * f.h); ctx.clip();
+  ctx.imageSmoothingEnabled = false;
+  ctx.drawImage(rtmp, 0, 0, cols, rows, X, Y, bw / vw * f.w, bh / vh * f.h);
+  ctx.restore();
+}
+// The blocks a zone touches (redact.AreaBlocks): centre or a corner
+// inside, or a zone corner inside the block.
+function areaBlocks(zs, w, h, block) {
+  const inside = (poly, x, y) => {
+    let c = false;
+    for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+      const a = poly[i], b = poly[j];
+      if ((a[1] > y) !== (b[1] > y) && x < (b[0] - a[0]) * (y - a[1]) / (b[1] - a[1]) + a[0]) c = !c;
+    }
+    return c;
+  };
+  const out = [];
+  for (let y = 0; y < h; y += block) for (let x = 0; x < w; x += block) {
+    const x2 = Math.min(w, x + block), y2 = Math.min(h, y + block);
+    const pts = [[(x + x2) / 2, (y + y2) / 2], [x, y], [x2, y], [x, y2], [x2, y2]].map(([a, b]) => [a / w, b / h]);
+    if (zs.some(z => pts.some(p => inside(z.poly, p[0], p[1])) || z.poly.some(p => p[0] >= x / w && p[0] <= x2 / w && p[1] >= y / h && p[1] <= y2 / h)))
+      out.push([x, y, x2, y2]);
+  }
+  return out;
+}
+let rdFrame = 0;
+function rdLoop() { drawRedact(); rdFrame = v.paused || !rdOn() ? 0 : requestAnimationFrame(rdLoop); }
+v.addEventListener("play", () => { if (!rdFrame && rdOn()) rdFrame = requestAnimationFrame(rdLoop); });
+v.addEventListener("seeked", drawRedact);
+v.addEventListener("loadeddata", drawRedact);
+addEventListener("resize", drawRedact);
+
+// Download, redacted: made on the server, then fetched.
+$("clipSave").addEventListener("click", async ev => {
+  if (!rdOn()) return;
+  ev.preventDefault();
+  if (rd.busy) return;
+  if (clip.to - clip.from > RD_MAX) { rdStatus("Redacted downloads are at most 10 minutes", true); return; }
+  rd.busy = true; $("clipSave").classList.add("busy");
+  const c = cam();
+  try {
+    const { id } = await post("api/redact/render", { cam: c, from: clip.from, to: clip.to, kinds: rdKinds(), zones: rdZoneNames(), keep: [...rd.keep] });
+    for (;;) {
+      const r = await fetch(`api/redact/render?id=${id}`);
+      if (!r.ok) throw new Error((await r.text()).trim());
+      const j = await r.json();
+      if (j.state === "failed") throw new Error(j.error);
+      if (j.state === "ready") {
+        rdBar(null); rdStatus(`Redacted: ${j.hidden} of ${j.frames} frames had someone hidden`);
+        const a = document.createElement("a"); a.href = `download?render=${id}`; a.download = ""; document.body.append(a); a.click(); a.remove();
+        break;
+      }
+      const what = { waiting: "Waiting for another job…", exporting: "Reading the clip…", analysing: "Finding what to hide…", encoding: "Making the video…", packaging: "Finishing…" }[j.stage] || "Working…";
+      rdStatus(`${what} ${j.stage === "analysing" || j.stage === "encoding" ? Math.round(j.done * 100) + "%" : ""}`); rdBar(j.done);
+      await new Promise(res => setTimeout(res, 800));
+    }
+  } catch (e) { rdStatus("Redacted download failed: " + e.message, true); rdBar(null); }
+  finally { rd.busy = false; $("clipSave").classList.remove("busy"); }
+});
+
 // Preview plays the clip and stops at its end (see tick).
 $("clipPreview").onclick = () => { clip.preview = true; goTo(clip.from); v.play().catch(() => {}); };
 $("live").onclick = () => live ? play(now()) : goLive();
@@ -1127,6 +1442,7 @@ function renderZoneSelect() {
   s.hidden = !names.size;
   $("qHow").hidden = !s.value;
   $("zonesBtn").hidden = !names.size;
+  if (clip) renderRedactChips();
 }
 
 $("qZone").onchange = () => { $("qHow").hidden = !$("qZone").value; };

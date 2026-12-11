@@ -90,6 +90,8 @@ See `format.go` for exact offsets.
 | `tsv/web` | HTTP API and page behind `tsvctl serve`: a day's coverage and events, keyframe lookup, fMP4 video from any instant, and live video followed from the file being recorded; MP4 downloads (index first, exact length, no ffmpeg) and event thumbnails (ffmpeg, cached); the page has day and hour timelines, kind filters, an event list with thumbnails and downloads, and a live view; hiding and restoring events and bookmarks with notes, each logged with the Tailscale login that made it; installable as a phone app (PWA); search by description; zones drawn on the picture, to search within |
 | `tsv/detect` | YOLOX output decoding, NMS, a frame-to-frame tracker and the rules that turn tracks into events (pure Go) |
 | `cmd/tsvdetect` | offline detector: decodes stored motion events (ffmpeg, VAAPI), runs YOLOX-s via ONNX Runtime, annotates people, vehicles and animals, and embeds crops of them for search |
+| `tsv/detect/yolox` | the YOLOX model through ONNX Runtime (cgo), shared by `tsvdetect` and `tsvctl export -redact` |
+| `tsv/redact` | hides people (or other kinds) and whole zones in a copy of the footage: detection at 10 fps, pixelation, re-encode (ffmpeg) |
 | `tsv/search` | the search sidecars (`<HH>.vec` beside each hour file: vector + JPEG crop per record, append-only, CRC'd) and ranking (pure Go) |
 | `tsv/clip` | MobileCLIP-S2 image and text models via ONNX Runtime, CLIP's BPE tokenizer, crop preparation |
 | `tsv/night` | when a camera was in night vision, and whether anything moved in its night-only zones, read from its footage (`<root>/<camera>/night.json`) |
@@ -126,6 +128,8 @@ bin/tsvctl export -from 15:40 -to 15:45 -o range.mp4      # -cam needed only wit
 bin/tsvctl export -today -kind person -o people.mp4
 bin/tsvctl export -from 18:00 -to 21:00 -kind vehicle -merge 10s -o cars.mp4
 bin/tsvctl export -kind motion -today -clips 2,5-7 -o some.mp4   # pick by number from tsvctl query
+# for sharing: pixelate people wherever they are, and whole zones (re-encodes; see "Redacted exports")
+bin/tsvctl export -today -kind vehicle -clips 3 -redact person -redact-zone "main road" -o share.mp4
 bin/tsvctl live                                    # live picture in a window (mpv), zones drawn over it (z hides them)
 bin/tsvctl live -via "" -stream sub -player ffplay # straight from the camera: lighter stream / other player
 # web front end on http://127.0.0.1:8484 (no login: reach it via tailscale serve or ssh -L)
@@ -143,6 +147,45 @@ bin/tsvctl rm -kind person -today -clips 2           # dry run
 bin/tsvctl rm -kind person -today -clips 2 -yes
 bin/tsvctl rm -today -restore -clips all -yes        # undo
 ```
+
+## Redacted exports
+
+Footage that shows people beyond your own property is personal data, and
+posting it unedited is hard to justify. `tsvctl export -redact person`
+pixelates every person in the export, and `-redact-zone "main road"`
+pixelates a zone (drawn in the web page) in every frame, for a road or a
+neighbour's house. Both can be given; `-redact` also takes `vehicle` and
+`animal`. The stored footage is never changed: the export is decoded and
+encoded again (x264, `-crf 20`, `-preset veryfast`), so it is slower (about
+real time for 2560×1920 on the Ryzen 5 7640HS) and somewhat smaller.
+
+People are found the way tsvdetect finds them, with YOLOX-s, but tuned to
+hide too much rather than too little: every frame within 100 ms is looked
+at (`-redact-every`), the threshold is 0.2 (`-redact-conf`), every box is
+grown by 15% on each side (`-redact-pad`) and kept hidden for 0.5 s before
+and after it was seen (`-redact-hold`), so a person missed for a few frames
+stays covered. A box is pixelated in blocks a quarter of its shorter side,
+so a head comes out a block or two across.
+
+The web page does the same from the **Clip** panel: tick **People**,
+**Vehicles** or any of the camera's zones under "Hide in the download", and
+the server finds and follows each person through the clip (a progress bar
+shows how far it has got; it runs one job at a time, about real time).
+From then on the picture shows what the download will hide, pixelated in
+the same blocks, with a red box round each person found and a chip for each
+under the panel. Click a box or its chip to leave that person in (the box
+turns green and dashed: yourself, say), and again to hide them. Moving the
+clip's ends finds everyone again, and whoever was left in stays left in.
+**Download redacted MP4** then makes the file on the server and downloads
+it; redacted downloads are at most 10 minutes. A zone hides everything in
+it, a person left in included. `tsvctl serve` loads the detector
+(`-model`) on the first redaction; without it, only zones can be hidden.
+
+It is not a guarantee. The detector sees a 640-pixel-wide copy of the
+picture, so someone far away and small can be missed, as can someone mostly
+hidden behind a car or a hedge, and there is no number plate detector:
+hide the road with a zone, or check plates by hand. Watch a redacted export
+through before posting it.
 
 ## Running as a service
 

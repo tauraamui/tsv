@@ -24,6 +24,10 @@ const MaxDownload = time.Hour
 // once to size and index every sample, so the index goes first and the
 // length is known, then again to send them.
 func (s *server) download(w http.ResponseWriter, r *http.Request) {
+	if id := r.URL.Query().Get("render"); id != "" {
+		s.downloadRender(w, r, id)
+		return
+	}
 	cam, err := s.camera(r)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)

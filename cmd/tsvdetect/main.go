@@ -38,6 +38,7 @@ import (
 	"git.catkin.dev/tauraamui/tsv"
 	"git.catkin.dev/tauraamui/tsv/clip"
 	"git.catkin.dev/tauraamui/tsv/detect"
+	"git.catkin.dev/tauraamui/tsv/detect/yolox"
 )
 
 // version is stored in each analysed motion event. Bump it when the model
@@ -61,7 +62,7 @@ const upgradeBudget = 2 * time.Minute
 type config struct {
 	store     tsv.Store
 	cams      []string
-	m         *model
+	m         *yolox.Model
 	clip      *clip.ImageModel // nil: no search embeddings
 	crops     int              // per object
 	p         detect.Params
@@ -107,11 +108,11 @@ func main() {
 	if err := clip.Init(*lib); err != nil {
 		log.Fatal(err)
 	}
-	m, err := loadModel(*modelPath, *threads)
+	m, err := yolox.Load(*modelPath, *threads)
 	if err != nil {
 		log.Fatal(err)
 	}
-	defer m.close()
+	defer m.Close()
 	var cm *clip.ImageModel
 	switch {
 	case *clipDir == "" || *crops <= 0:
@@ -126,7 +127,7 @@ func main() {
 	p := detect.DefaultParams()
 	p.MinScore = float32(*minScore)
 	c := &config{store: tsv.Store{Root: *root}, m: m, clip: cm, crops: *crops, p: p, fps: *fps, conf: float32(*conf),
-		width: min(*width, m.size), hwaccel: *hw, preroll: 3 * time.Second, dryRun: *dry, verbose: *verbose, reanalyse: *re,
+		width: min(*width, m.Size), hwaccel: *hw, preroll: 3 * time.Second, dryRun: *dry, verbose: *verbose, reanalyse: *re,
 		follow: *follow, failed: map[string]int{}}
 	if *cam != "" {
 		c.cams = []string{*cam}
@@ -386,7 +387,7 @@ func (c *config) analyse(r tsv.Reel) (*detect.Tracker, int, []int64, error) {
 			continue
 		}
 		next = ts + step
-		boxes, err := c.m.detect(frame, w, h, c.conf)
+		boxes, err := c.m.Detect(frame, w, h, c.conf)
 		if err != nil {
 			cmd.Process.Kill()
 			cmd.Wait()
